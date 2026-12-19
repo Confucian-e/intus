@@ -1,0 +1,6 @@
+{
+  "abi": [
+    {"type":"error","name":"Limit","inputs":[{"name":"amount","type":"uint256"}]},
+    {"type":"function","name":"totalSupply","inputs":[],"outputs":[],"stateMutability":"view"}
+  ]
+}
