@@ -1,0 +1,8 @@
+[package]
+name = "intus"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+alloy = { version = "2.9.0", default-features = false, features = ["std"] }
+clap = { version = "4.6.10", features = ["derive"] }
