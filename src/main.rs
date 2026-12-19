@@ -2,6 +2,7 @@ mod decode;
 mod enrich;
 mod proxy;
 mod source;
+mod sourcemap;
 mod trace;
 
 use alloy::primitives::TxHash;
@@ -43,6 +44,8 @@ enum Command {
         summary: bool,
         #[command(flatten)]
         options: enrich::Options,
+        #[command(flatten)]
+        mapping: sourcemap::SourceOptions,
     },
     /// Print JSON Schema for --json responses
     Schema,
@@ -97,6 +100,7 @@ fn run(command: Command) -> Result<Outcome> {
             abi,
             summary,
             options,
+            mapping,
         } => {
             if options.auto_abi && file.is_some() && options.chain_id.is_none() {
                 return Err(fail(
@@ -105,10 +109,11 @@ fn run(command: Command) -> Result<Outcome> {
                     2,
                 ));
             }
+            let mapper = mapping.load(tx_hash, rpc_url.clone())?;
             let mut decoder = decode::Decoder::load(abi)?;
             let mut frame = source::read(tx_hash, file, rpc_url.clone())?;
             let meta = enrich::prepare(options, tx_hash, rpc_url, &mut frame, &mut decoder.remote);
-            let report = trace::analyze(frame, tx_hash, &decoder, summary, meta);
+            let report = trace::analyze(frame, tx_hash, &decoder, summary, meta, mapper);
             Ok(Outcome::Trace {
                 report: Box::new(report),
             })

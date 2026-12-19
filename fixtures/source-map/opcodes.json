@@ -1,0 +1,29 @@
+{
+  "structLogs": [
+    {
+      "depth": 1,
+      "pc": 0,
+      "op": "PUSH1"
+    },
+    {
+      "depth": 1,
+      "pc": 156,
+      "op": "STATICCALL"
+    },
+    {
+      "depth": 2,
+      "pc": 0,
+      "op": "PUSH1"
+    },
+    {
+      "depth": 2,
+      "pc": 140,
+      "op": "REVERT"
+    },
+    {
+      "depth": 1,
+      "pc": 170,
+      "op": "REVERT"
+    }
+  ]
+}

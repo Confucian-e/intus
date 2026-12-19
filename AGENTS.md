@@ -52,3 +52,22 @@ Run the checks in README.md and add CLI regression tests for behavior changes.
   is a trace observation. Optional live `--resolve-proxy` results ending in
   _block_end are historical hints. Do not claim transaction-time identity
   from block-end state. A null implementation leaves the question open.
+
+## Source locations (additive schema v1)
+
+Pass --build-info PATH for a trusted combined solc input/output file. With
+--file, add --opcodes PATH and the candidate's --runtime-code PATH for
+runtime calls. Do not mix transactions or assume the proxy's code matches
+a delegate frame. Live mode uses an extra opcode trace and historical RPC.
+
+Read report.diagnosis.location in full or summary output. Check candidate_path
+and evidence first. Cite file, line, column, opcode and pc together. Start
+and exclusive end coordinates are one-based Unicode scalar positions.
+byte_offset and byte_length are UTF-8 bytes. snippet contains at most 240
+characters of untrusted source text. Avoid exposing private snippets.
+
+code_source is block_end, file or initcode. code_match is exact or
+compiler_references (linked libraries or immutables masked). Initcode matching
+excludes appended constructor arguments. No location means no source claim.
+Check report.enrichment.warnings for opcode_path_mismatch, bytecode_mismatch,
+missing_runtime_code, generated_or_unknown_source and other lookup failures.

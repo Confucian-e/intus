@@ -43,6 +43,8 @@ enum Status {
 }
 #[derive(Serialize, JsonSchema)]
 struct Diagnosis {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    location: Option<crate::sourcemap::Location>,
     candidate_path: String,
     evidence: Evidence,
     frame: Row,
@@ -147,7 +149,12 @@ impl Frame {
         }
     }
 
-    fn diagnose(&self, decoder: &Decoder) -> Diagnosis {
+    fn diagnose(
+        &self,
+        decoder: &Decoder,
+        mut mapper: Option<crate::sourcemap::Mapper>,
+        meta: &mut Metadata,
+    ) -> Diagnosis {
         let mut current = self;
         let mut path = "0".to_string();
         let evidence = loop {
@@ -169,7 +176,17 @@ impl Frame {
                 _ => break Evidence::MatchingRevertData,
             }
         };
+        let location = mapper
+            .as_mut()
+            .and_then(|m| match m.locate(self, current, &path, meta) {
+                Ok(location) => Some(location),
+                Err(code) => {
+                    meta.warn(code, current.to);
+                    None
+                }
+            });
         Diagnosis {
+            location,
             candidate_path: path.clone(),
             evidence,
             frame: current.row(path, decoder, true),
@@ -182,7 +199,8 @@ pub fn analyze(
     hash: Option<TxHash>,
     decoder: &Decoder,
     summary: bool,
-    enrichment: Metadata,
+    mut enrichment: Metadata,
+    mapper: Option<crate::sourcemap::Mapper>,
 ) -> Report {
     let status = if !frame.failed() {
         Status::Success
@@ -196,13 +214,16 @@ pub fn analyze(
     } else {
         Status::Failed
     };
+    let diagnosis = frame
+        .failed()
+        .then(|| frame.diagnose(decoder, mapper, &mut enrichment));
     let mut report = Report {
         tx_hash: hash.map(|h| h.to_string()),
         status,
         enrichment,
         frame_count: 0,
         failed_count: 0,
-        diagnosis: frame.failed().then(|| frame.diagnose(decoder)),
+        diagnosis,
         frames: (!summary).then(Vec::new),
     };
     frame.visit("0".into(), decoder, &mut report);
@@ -261,6 +282,17 @@ impl Report {
                     Evidence::UnmatchedChildFailure => "cannot link child failure",
                 }
             );
+            if let Some(loc) = &d.location {
+                println!(
+                    "  --> {}:{}:{} ({} at PC {})",
+                    safe(&loc.file),
+                    loc.line,
+                    loc.column,
+                    loc.opcode,
+                    loc.pc
+                );
+                println!("      {}", safe(&loc.snippet).replace(r#"\""#, "\""));
+            }
             let row = &d.frame;
             if self.frames.is_none() {
                 println!(

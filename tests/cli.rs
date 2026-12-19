@@ -466,3 +466,123 @@ fn proxy_bubbles_verified_error_without_selector() {
     assert_eq!(v["report"]["diagnosis"]["candidate_path"], "0.0");
     assert_eq!(v["report"]["frames"][0]["decoded"]["signature"], "Denied()");
 }
+
+#[test]
+fn nested_source_location_in_summary() {
+    let v = cli(
+        &[
+            "trace",
+            "--file",
+            "fixtures/source-map/trace.json",
+            "--build-info",
+            "fixtures/source-map/build-info.json",
+            "--opcodes",
+            "fixtures/source-map/opcodes.json",
+            "--runtime-code",
+            "fixtures/source-map/code.json",
+            "--summary",
+        ],
+        "",
+        0,
+    );
+    let d = &v["report"]["diagnosis"];
+    assert_eq!(d["candidate_path"], "0.0");
+    assert_eq!(d["location"]["line"], 5);
+    assert_eq!(d["location"]["column"], 9);
+    assert_eq!(d["location"]["pc"], 140);
+    assert_eq!(d["location"]["snippet"], "require(amount <= 10, \"limit\")");
+    assert_eq!(d["location"]["code_source"], "file");
+    assert!(v["report"]["frames"].is_null());
+}
+
+#[test]
+fn source_mismatch_preserves_diagnosis() {
+    for (steps, code, input, warning) in [
+        (
+            "fixtures/source-map/opcodes.json",
+            "-",
+            r#""0x6000""#,
+            "bytecode_mismatch",
+        ),
+        (
+            "-",
+            "fixtures/source-map/code.json",
+            r#"{"structLogs":[{"depth":1,"op":"REVERT","pc":170}]}"#,
+            "opcode_path_mismatch",
+        ),
+    ] {
+        let v = cli(
+            &[
+                "trace",
+                "--file",
+                "fixtures/source-map/trace.json",
+                "--build-info",
+                "fixtures/source-map/build-info.json",
+                "--opcodes",
+                steps,
+                "--runtime-code",
+                code,
+            ],
+            input,
+            0,
+        );
+        let report = &v["report"];
+        assert_eq!(report["enrichment"]["warnings"][0]["code"], warning);
+        assert!(report["diagnosis"].get("location").is_none());
+        assert_eq!(report["diagnosis"]["frame"]["decoded"]["reason"], "limit");
+    }
+}
+
+#[test]
+fn live_source_mapping_uses_candidate_code() {
+    let trace: Value =
+        serde_json::from_str(include_str!("../fixtures/source-map/trace.json")).unwrap();
+    let target = trace["calls"][0]["to"].clone();
+    let steps = serde_json::from_str(include_str!("../fixtures/source-map/opcodes.json")).unwrap();
+    let code = serde_json::from_str(include_str!("../fixtures/source-map/code.json")).unwrap();
+    let (url, server) = mock(vec![
+        ("debug_traceTransaction", trace),
+        ("debug_traceTransaction", steps),
+        ("eth_getTransactionReceipt", json!({"blockNumber":"0xabc"})),
+        ("eth_getCode", code),
+    ]);
+    let hash = format!("0x{}", "dd".repeat(32));
+    let v = cli(
+        &[
+            "trace",
+            &hash,
+            "--rpc-url",
+            &url,
+            "--build-info",
+            "fixtures/source-map/build-info.json",
+        ],
+        "",
+        0,
+    );
+    let seen = server.join().unwrap();
+    assert_eq!(seen[1][1]["disableStack"], true);
+    assert_eq!(seen[3][0].as_str().unwrap().to_lowercase(), target);
+    assert_eq!(seen[3][1], "0xabc");
+    assert_eq!(
+        v["report"]["diagnosis"]["location"]["code_source"],
+        "block_end"
+    );
+}
+
+#[test]
+fn malformed_opcodes_report_json_error() {
+    let v = cli(
+        &[
+            "trace",
+            "--file",
+            "fixtures/source-map/trace.json",
+            "--build-info",
+            "fixtures/source-map/build-info.json",
+            "--opcodes",
+            "-",
+        ],
+        "[]",
+        2,
+    );
+    assert_eq!(v["code"], "invalid_opcodes");
+}

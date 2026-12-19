@@ -31,8 +31,51 @@ intus schema
 `check` validates the hash locally. `trace --file` accepts a raw callTracer
 frame or JSON-RPC envelope. Each frame needs type, from and input. RPC requests
 have a 30-second timeout. Inputs are limited to 32 MiB each and subject to
-serde_json's nesting limit. Opcode traces, source maps and local replay are
-outside this release.
+serde_json's nesting limit. Local replay is outside this release.
+
+## Locate a failure in Solidity
+
+Use the build-info from the deployed revision with the same compiler,
+optimizer, libraries and metadata settings. For Foundry, generate it with
+`forge build --build-info`. Choose the JSON file for the relevant compilation
+from `out/build-info/`. Intus expects one combined solc input/output document
+with source contents, source IDs, bytecode and source maps. A standalone
+contract ABI or split build-info file is insufficient.
+
+```sh
+intus trace "$TX_HASH" --build-info "$BUILD_INFO" --summary --json
+```
+
+This opt-in mode requests a second debug_traceTransaction with structLogs.
+For runtime code it uses the candidate frame's code address at the receipt
+block, including the delegate target for a failed DELEGATECALL. The provider
+must support historical eth_getCode. A same-block upgrade or redeployment
+can change block-end code. For CREATE and CREATE2 the input supplies initcode.
+
+Try the offline fixture from a local Anvil transaction. The fixture retains
+the relevant build output, call boundaries and terminal opcodes.
+
+```sh
+cargo run --locked -- trace --file fixtures/source-map/trace.json \
+  --opcodes fixtures/source-map/opcodes.json \
+  --runtime-code fixtures/source-map/code.json \
+  --build-info fixtures/source-map/build-info.json
+```
+
+The Vault frame fails at PC 140 in src/Example.sol, line 5, column 9.
+The Router propagates that error at PC 170. Supply logs from the same
+transaction and the candidate's runtime code as a JSON hex string or an
+eth_getCode response. Skip --runtime-code for creation frames.
+
+Intus aligns call types, sibling positions and depth. It checks the code
+against the build, allowing compiler-declared library links and immutable
+ranges. It converts the PC to an instruction index before reading the
+[Solidity source map](https://docs.soliditylang.org/en/latest/internals/source_mappings.html).
+The location describes the terminal REVERT or INVALID in the failure
+candidate. Optimized builds can associate a broad span with an instruction.
+Generated code, missing logs, mismatches and ambiguous builds may leave
+the location absent. Inspect report.enrichment.warnings for details.
+Only embedded source text is used. No source path in a build is opened.
 
 ## Decode a call
 
