@@ -1,4 +1,7 @@
-use crate::decode::{Decoded, Decoder};
+use crate::{
+    decode::{Argument, Decoded, Decoder},
+    enrich::Metadata,
+};
 use alloy::primitives::{Address, Bytes, TxHash, U256, hex};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -6,23 +9,26 @@ use serde::{Deserialize, Serialize};
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Frame {
+    #[serde(skip)]
+    pub(crate) historical: Option<crate::proxy::Target>,
     #[serde(rename = "type")]
-    op: String,
+    pub(crate) op: String,
     from: Address,
-    to: Option<Address>,
-    input: Bytes,
+    pub(crate) to: Option<Address>,
+    pub(crate) input: Bytes,
     gas_used: Option<U256>,
     error: Option<String>,
     revert_reason: Option<String>,
-    output: Option<Bytes>,
+    pub(crate) output: Option<Bytes>,
     #[serde(default)]
-    calls: Vec<Frame>,
+    pub(crate) calls: Vec<Frame>,
 }
 
 #[derive(Serialize, JsonSchema)]
 pub struct Report {
     tx_hash: Option<String>,
     status: Status,
+    enrichment: Metadata,
     frame_count: usize,
     failed_count: usize,
     diagnosis: Option<Diagnosis>,
@@ -59,22 +65,45 @@ struct Row {
     gas_used: Option<String>,
     selector: Option<String>,
     function: Option<String>,
+    arguments: Option<Vec<Argument>>,
+    /// Undecoded calldata, omitted in compact summaries.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    raw_input: Option<String>,
+    /// Successful return data without a verified decoding.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    raw_output: Option<String>,
+    returns: Option<Vec<Argument>>,
+    implementation: Option<String>,
+    implementation_evidence: Option<String>,
     error: Option<String>,
     revert_reason: Option<String>,
     revert_data: Option<String>,
     decoded: Option<Decoded>,
 }
 impl Frame {
-    fn failed(&self) -> bool {
+    pub(crate) fn failed(&self) -> bool {
         self.error.as_ref().is_some_and(|s| !s.is_empty()) || self.revert_reason.is_some()
     }
-    fn row(&self, path: String, decoder: &Decoder) -> Row {
+    fn row(&self, path: String, decoder: &Decoder, compact: bool) -> Row {
         let data = self.output.as_deref().filter(|_| self.failed());
         let input = if self.op.starts_with("CREATE") {
             &[][..]
         } else {
             &self.input[..]
         };
+        let targets = self.abi_targets();
+        let call = decoder.function(
+            &targets,
+            input,
+            self.output
+                .as_ref()
+                .map(|v| v.as_ref())
+                .filter(|_| !self.failed()),
+        );
+        let (function, arguments, returns) = call
+            .map(|c| (Some(c.signature), c.arguments, c.returns))
+            .unwrap_or_default();
+        let implementation = self.implementation();
         Row {
             path,
             op: self.op.clone(),
@@ -82,11 +111,28 @@ impl Frame {
             to: self.to.map(|a| a.to_string()),
             gas_used: self.gas_used.map(|g| g.to_string()),
             selector: input.get(..4).map(hex::encode_prefixed),
-            function: decoder.function(input),
+            function,
+            raw_input: (!compact && arguments.is_none() && !input.is_empty())
+                .then(|| hex::encode_prefixed(input)),
+            raw_output: self
+                .output
+                .as_ref()
+                .filter(|b| {
+                    !compact
+                        && !self.failed()
+                        && returns.is_none()
+                        && !b.is_empty()
+                        && !self.op.starts_with("CREATE")
+                })
+                .map(hex::encode_prefixed),
+            arguments,
+            returns,
+            implementation: implementation.map(|t| t.address.to_string()),
+            implementation_evidence: implementation.map(|t| t.evidence.to_owned()),
             error: self.error.clone(),
             revert_reason: self.revert_reason.clone(),
             revert_data: data.map(hex::encode_prefixed),
-            decoded: data.and_then(|d| decoder.error(d)),
+            decoded: data.and_then(|d| decoder.error(&targets, d)),
         }
     }
 
@@ -94,7 +140,7 @@ impl Frame {
         report.frame_count += 1;
         report.failed_count += usize::from(self.failed());
         if let Some(rows) = &mut report.frames {
-            rows.push(self.row(path.clone(), decoder))
+            rows.push(self.row(path.clone(), decoder, false))
         }
         for (i, child) in self.calls.iter().enumerate() {
             child.visit(format!("{path}.{i}"), decoder, report)
@@ -126,12 +172,18 @@ impl Frame {
         Diagnosis {
             candidate_path: path.clone(),
             evidence,
-            frame: current.row(path, decoder),
+            frame: current.row(path, decoder, true),
         }
     }
 }
 
-pub fn analyze(frame: Frame, hash: Option<TxHash>, decoder: &Decoder, summary: bool) -> Report {
+pub fn analyze(
+    frame: Frame,
+    hash: Option<TxHash>,
+    decoder: &Decoder,
+    summary: bool,
+    enrichment: Metadata,
+) -> Report {
     let status = if !frame.failed() {
         Status::Success
     } else if frame.revert_reason.is_some()
@@ -147,6 +199,7 @@ pub fn analyze(frame: Frame, hash: Option<TxHash>, decoder: &Decoder, summary: b
     let mut report = Report {
         tx_hash: hash.map(|h| h.to_string()),
         status,
+        enrichment,
         frame_count: 0,
         failed_count: 0,
         diagnosis: frame.failed().then(|| frame.diagnose(decoder)),
@@ -171,6 +224,13 @@ impl Report {
             self.frame_count,
             self.failed_count
         );
+        for warning in &self.enrichment.warnings {
+            eprintln!(
+                "warning {} {}",
+                warning.code,
+                warning.address.as_deref().unwrap_or("")
+            );
+        }
         if let Some(rows) = &self.frames {
             for row in rows {
                 println!(
@@ -187,6 +247,7 @@ impl Report {
                     ),
                     safe(row.error.as_deref().unwrap_or(""))
                 );
+                row.details();
             }
         }
         if let Some(d) = &self.diagnosis {
@@ -202,7 +263,13 @@ impl Report {
             );
             let row = &d.frame;
             if self.frames.is_none() {
-                println!("{} {}", safe(&row.op), row.to.as_deref().unwrap_or("-"));
+                println!(
+                    "{} {} {}",
+                    safe(&row.op),
+                    row.to.as_deref().unwrap_or("-"),
+                    safe(row.function.as_deref().unwrap_or(""))
+                );
+                row.details();
             }
             if let Some(decoded) = &row.decoded {
                 println!(
@@ -228,6 +295,25 @@ impl Report {
                 {
                     println!("{raw}")
                 }
+            }
+        }
+    }
+}
+
+impl Row {
+    fn details(&self) {
+        let pad = "  ".repeat(self.path.matches('.').count() + 1);
+        if let Some(target) = &self.implementation {
+            println!(
+                "{pad}implementation {target} ({})",
+                self.implementation_evidence.as_deref().unwrap_or_default()
+            );
+        }
+        for (label, values) in [("args", &self.arguments), ("returns", &self.returns)] {
+            if let Some(items) = values
+                && !items.is_empty()
+            {
+                println!("{pad}{label} {}", serde_json::to_string(items).unwrap());
             }
         }
     }

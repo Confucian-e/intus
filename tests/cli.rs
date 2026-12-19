@@ -211,3 +211,258 @@ fn allowance_and_out_of_gas() {
     f["output"] = Value::Null;
     assert_eq!(trace(f)["status"], "failed");
 }
+
+fn transfer() -> Value {
+    serde_json::from_str(include_str!("../fixtures/transfer.json")).unwrap()
+}
+
+fn with_abi(f: Value) -> Value {
+    cli(
+        &[
+            "trace",
+            "--file",
+            "-",
+            "--abi",
+            "fixtures/transfer-abi.json",
+        ],
+        &f.to_string(),
+        0,
+    )["report"]["frames"][0]
+        .take()
+}
+#[test]
+fn scoped_decoding() {
+    let mut f = transfer();
+    let row = with_abi(f.clone());
+    assert_eq!(
+        row["arguments"][1],
+        json!({"name":"wad","type":"uint256","value":"42"})
+    );
+    assert_eq!(row["returns"][0]["value"], true);
+    f["error"] = json!("execution reverted");
+    assert!(with_abi(f.clone())["returns"].is_null());
+    f["error"] = Value::Null;
+    f["output"] = json!("0x11");
+    assert!(with_abi(f.clone())["returns"].is_null());
+    f["input"] = json!("0xa9059cbbff");
+    assert!(with_abi(f)["arguments"].is_null());
+}
+const IMPL: &str = "0x3333333333333333333333333333333333333333";
+fn forwarded() -> Value {
+    let mut f = transfer();
+    let mut child = f.clone();
+    child["type"] = json!("DELEGATECALL");
+    child["from"] = f["to"].clone();
+    child["to"] = json!(IMPL);
+    f["calls"] = json!([child]);
+    f
+}
+#[test]
+fn proxy_detection_requires_unambiguous_forwarding() {
+    let mut f = forwarded();
+    assert_eq!(trace(f.clone())["frames"][0]["implementation"], IMPL);
+    f["calls"][0]["input"] = json!("0x");
+    assert!(trace(f)["frames"][0]["implementation"].is_null());
+    let mut f = forwarded();
+    f["calls"] = json!([f["calls"][0], f["calls"][0]]);
+    assert!(trace(f)["frames"][0]["implementation"].is_null());
+}
+#[test]
+fn file_chain_required() {
+    assert_eq!(
+        cli(&["trace", "--file", "-", "--auto-abi"], "", 2)["code"],
+        "missing_chain_id"
+    );
+}
+
+// Serve a bounded sequence of RPC and explorer responses, checking every request.
+fn mock(responses: Vec<(&'static str, Value)>) -> (String, std::thread::JoinHandle<Vec<Value>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    listener.set_nonblocking(true).unwrap();
+    let handle = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        for (method, body) in responses {
+            let deadline = std::time::Instant::now() + Duration::from_secs(8);
+            let mut socket = loop {
+                if let Ok((s, _)) = listener.accept() {
+                    break s;
+                }
+                assert!(std::time::Instant::now() < deadline, "missing {method}");
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(&socket);
+            let mut first = String::new();
+            reader.read_line(&mut first).unwrap();
+            let mut len = 0;
+            loop {
+                let mut line = String::new();
+                assert!(reader.read_line(&mut line).unwrap() > 0);
+                if line.trim().is_empty() {
+                    break;
+                }
+                if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
+                    len = n.trim().parse().unwrap()
+                }
+            }
+            let payload = if method == "GET" {
+                assert!(first.starts_with("GET /v2/contract/1/") && first.contains("?fields=abi "));
+                seen.push(json!(first));
+                body
+            } else {
+                let mut buf = vec![0; len];
+                reader.read_exact(&mut buf).unwrap();
+                let req: Value = serde_json::from_slice(&buf).unwrap();
+                assert_eq!(req["method"], method);
+                seen.push(req["params"].clone());
+                json!({"jsonrpc":"2.0","id":1,"result":body})
+            }
+            .to_string();
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                payload.len(),
+                payload
+            )
+            .unwrap();
+        }
+        seen
+    });
+    (url, handle)
+}
+
+#[test]
+fn auto_abi_scoped_and_deduplicated() {
+    let mut f = forwarded();
+    let mut sibling = transfer();
+    sibling["to"] = json!("0x4444444444444444444444444444444444444444");
+    f["calls"] = json!([f["calls"][0], sibling]);
+    let abi: Value = serde_json::from_str(include_str!("../fixtures/transfer-abi.json")).unwrap();
+    let verified = json!({"match":"exact_match","abi":abi,"address":IMPL,"chainId":"1"});
+    let (url, server) = mock(vec![
+        ("debug_traceTransaction", f),
+        ("eth_chainId", json!("0x1")),
+        ("GET", verified.clone()),
+        ("GET", json!({"match":null})),
+        ("GET", verified),
+    ]);
+    let hash = format!("0x{}", "af".repeat(32));
+    let v = cli(
+        &[
+            "trace",
+            &hash,
+            "--rpc-url",
+            &url,
+            "--auto-abi",
+            "--sourcify-url",
+            &url,
+        ],
+        "",
+        0,
+    );
+    let seen = server.join().unwrap();
+    assert!(seen[2].as_str().unwrap().contains(IMPL));
+    let report = &v["report"];
+    assert_eq!(report["enrichment"]["verified_abis"], json!([IMPL]));
+    assert_eq!(
+        report["enrichment"]["warnings"][0]["code"],
+        "abi_not_verified"
+    );
+    assert_eq!(
+        report["enrichment"]["warnings"][1]["code"],
+        "abi_wrong_identity"
+    );
+    assert_eq!(report["frames"][0]["returns"][0]["value"], true);
+    assert_eq!(report["frames"][1]["arguments"][1]["value"], "42");
+    assert!(report["frames"][2]["function"].is_null());
+}
+#[test]
+fn historical_proxy_variants() {
+    let word = json!(format!("0x{}{}", "00".repeat(12), &IMPL[2..]));
+    let zero = json!(format!("0x{}", "00".repeat(32)));
+    let clone = json!(format!(
+        "0x363d3d373d3d3d363d73{}5af43d82803e903d91602b57fd5bf3",
+        &IMPL[2..]
+    ));
+    let beacon = json!(format!("0x{}{}", "00".repeat(12), "44".repeat(20)));
+    for (kind, requests) in [
+        ("erc1167_block_end", vec![("eth_getCode", clone)]),
+        (
+            "erc1967_block_end",
+            vec![
+                ("eth_getCode", json!("0x6001")),
+                ("eth_getStorageAt", word.clone()),
+            ],
+        ),
+        (
+            "beacon_block_end",
+            vec![
+                ("eth_getCode", json!("0x6001")),
+                ("eth_getStorageAt", zero),
+                ("eth_getStorageAt", beacon),
+                ("eth_call", word),
+            ],
+        ),
+    ] {
+        let mut responses = vec![
+            ("debug_traceTransaction", transfer()),
+            ("eth_getTransactionReceipt", json!({"blockNumber":"0x123"})),
+        ];
+        responses.extend(requests);
+        let (url, server) = mock(responses);
+        let hash = format!("0x{}", "aa".repeat(32));
+        let v = cli(
+            &["trace", &hash, "--rpc-url", &url, "--resolve-proxy"],
+            "",
+            0,
+        );
+        let requests = server.join().unwrap();
+        for params in &requests[2..] {
+            assert_eq!(params.as_array().unwrap().last().unwrap(), "0x123")
+        }
+        if requests.len() > 3 {
+            assert_eq!(
+                requests[3][1],
+                "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc"
+            );
+        }
+        let row = &v["report"]["frames"][0];
+        assert_eq!(row["implementation"], IMPL);
+        assert_eq!(row["implementation_evidence"], kind);
+    }
+}
+
+#[test]
+fn proxy_bubbles_verified_error_without_selector() {
+    let mut f = forwarded();
+    let data =
+        alloy::primitives::hex::encode_prefixed(&alloy::primitives::keccak256("Denied()")[..4]);
+    f["input"] = json!("0x");
+    f["error"] = json!("execution reverted");
+    f["output"] = json!(data);
+    f["calls"][0]["input"] = json!("0x");
+    f["calls"][0]["error"] = json!("execution reverted");
+    f["calls"][0]["output"] = json!(data);
+    let verified = json!({"match":"match","abi":[{"type":"error","name":"Denied","inputs":[]}],"address":IMPL,"chainId":"1"});
+    let (url, server) = mock(vec![("GET", verified), ("GET", json!({"match":null}))]);
+    let v = cli(
+        &[
+            "trace",
+            "--file",
+            "-",
+            "--chain-id",
+            "1",
+            "--auto-abi",
+            "--sourcify-url",
+            &url,
+        ],
+        &f.to_string(),
+        0,
+    );
+    server.join().unwrap();
+    assert_eq!(v["report"]["diagnosis"]["candidate_path"], "0.0");
+    assert_eq!(v["report"]["frames"][0]["decoded"]["signature"], "Denied()");
+}

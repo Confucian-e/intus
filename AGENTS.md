@@ -30,7 +30,25 @@ error reflects the original request and rereading the same file cannot resolve i
 Full frames are in preorder. Root path is 0 and children use zero-based
 indices such as 0.1.0. Summary sets frames to null. Decoded arguments follow ABI
 order. Integers including gas_used are decimal strings to preserve precision.
-Revert bytes are hex. tx_hash is null on file input. No chain identity is inferred.
+Revert bytes are hex. tx_hash is null on file input. File inputs never infer the chain.
 
 When editing the CLI, keep the schema and exit codes consistent with this file.
 Run the checks in README.md and add CLI regression tests for behavior changes.
+
+## ABI and proxy fields (additive schema v1)
+
+- For live traces use `--auto-abi` only when sending chain ID and contract
+  addresses to Sourcify is allowed. For saved traces add `--chain-id N`.
+  Prefer local `--abi PATH` for private projects. Use trusted servers only.
+- Check report.enrichment.warnings even on exit 0. An incomplete lookup can
+  leave frames undecoded. verified_abis lists addresses fetched this run.
+  chain_id is decimal and block_number is hex when available.
+- Inspect frames[].arguments and returns in full mode. Each item carries
+  name, type and value. Tuple and array values are positional arrays. Null
+  indicates missing or ambiguous decoding. An empty array means zero values.
+  A selector hint alone does not validate the input. Failed frames have null
+  returns. Full rows may include raw_input or raw_output for undecoded data.
+- Cite implementation with implementation_evidence. forwarded_delegatecall
+  is a trace observation. Optional live `--resolve-proxy` results ending in
+  _block_end are historical hints. Do not claim transaction-time identity
+  from block-end state. A null implementation leaves the question open.

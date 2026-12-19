@@ -1,0 +1,9 @@
+[
+  {
+    "type": "function",
+    "name": "transfer",
+    "inputs": [{"name":"dst","type":"address"},{"name":"wad","type":"uint256"}],
+    "outputs": [{"name":"","type":"bool"}],
+    "stateMutability": "nonpayable"
+  }
+]

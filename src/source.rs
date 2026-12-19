@@ -31,7 +31,7 @@ pub fn local(path: PathBuf) -> Result<Value> {
     })
 }
 
-fn fetch(hash: TxHash, url: Option<String>) -> Result<Value> {
+pub fn request(url: Option<String>, method: &str, params: Value) -> Result<Value> {
     let url = url
         .or_else(|| std::env::var("INTUS_RPC_URL").ok())
         .filter(|s| s.starts_with("https://") || s.starts_with("http://"))
@@ -48,8 +48,8 @@ fn fetch(hash: TxHash, url: Option<String>) -> Result<Value> {
     let mut response = agent
         .post(&url)
         .send_json(json!({
-            "jsonrpc":"2.0","id":1,"method":"debug_traceTransaction",
-            "params":[hash,{"tracer":"callTracer"}]
+            "jsonrpc":"2.0","id":1,"method":method,
+            "params":params
         }))
         .map_err(|e| match e {
             ureq::Error::StatusCode(429 | 500..=599) => {
@@ -89,7 +89,11 @@ fn fetch(hash: TxHash, url: Option<String>) -> Result<Value> {
 pub fn read(hash: Option<TxHash>, file: Option<PathBuf>, url: Option<String>) -> Result<Frame> {
     let mut data = match (file, hash) {
         (Some(path), None) => local(path)?,
-        (None, Some(hash)) => fetch(hash, url)?,
+        (None, Some(hash)) => request(
+            url,
+            "debug_traceTransaction",
+            json!([hash,{"tracer":"callTracer"}]),
+        )?,
         _ => {
             return Err(fail(
                 "invalid_arguments",

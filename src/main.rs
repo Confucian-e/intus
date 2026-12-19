@@ -1,4 +1,6 @@
 mod decode;
+mod enrich;
+mod proxy;
 mod source;
 mod trace;
 
@@ -39,6 +41,8 @@ enum Command {
         /// Omit individual frames, retaining diagnosis and counts
         #[arg(long)]
         summary: bool,
+        #[command(flatten)]
+        options: enrich::Options,
     },
     /// Print JSON Schema for --json responses
     Schema,
@@ -92,10 +96,19 @@ fn run(command: Command) -> Result<Outcome> {
             rpc_url,
             abi,
             summary,
+            options,
         } => {
-            let decoder = decode::Decoder::load(abi)?;
-            let frame = source::read(tx_hash, file, rpc_url)?;
-            let report = trace::analyze(frame, tx_hash, &decoder, summary);
+            if options.auto_abi && file.is_some() && options.chain_id.is_none() {
+                return Err(fail(
+                    "missing_chain_id",
+                    "Provide --chain-id when fetching ABIs for a file.",
+                    2,
+                ));
+            }
+            let mut decoder = decode::Decoder::load(abi)?;
+            let mut frame = source::read(tx_hash, file, rpc_url.clone())?;
+            let meta = enrich::prepare(options, tx_hash, rpc_url, &mut frame, &mut decoder.remote);
+            let report = trace::analyze(frame, tx_hash, &decoder, summary, meta);
             Ok(Outcome::Trace {
                 report: Box::new(report),
             })
