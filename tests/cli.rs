@@ -319,7 +319,10 @@ fn mock(responses: Vec<(&'static str, Value)>) -> (String, std::thread::JoinHand
                 }
             }
             let payload = if method == "GET" {
-                assert!(first.starts_with("GET /v2/contract/1/") && first.contains("?fields=abi "));
+                assert!(
+                    first.starts_with("GET /v2/contract/1/")
+                        && first.contains("?fields=abi,compilation ")
+                );
                 seen.push(json!(first));
                 body
             } else {
@@ -351,7 +354,7 @@ fn auto_abi_scoped_and_deduplicated() {
     sibling["to"] = json!("0x4444444444444444444444444444444444444444");
     f["calls"] = json!([f["calls"][0], sibling]);
     let abi: Value = serde_json::from_str(include_str!("../fixtures/transfer-abi.json")).unwrap();
-    let verified = json!({"match":"exact_match","abi":abi,"address":IMPL,"chainId":"1"});
+    let verified = json!({"compilation":{"name":"ExampleToken"},"match":"exact_match","abi":abi,"address":IMPL,"chainId":"1"});
     let (url, server) = mock(vec![
         ("debug_traceTransaction", f),
         ("eth_chainId", json!("0x1")),
@@ -376,6 +379,7 @@ fn auto_abi_scoped_and_deduplicated() {
     let seen = server.join().unwrap();
     assert!(seen[2].as_str().unwrap().contains(IMPL));
     let report = &v["report"];
+    assert_eq!(report["frames"][0]["contract"], "ExampleToken");
     assert_eq!(report["enrichment"]["verified_abis"], json!([IMPL]));
     assert_eq!(
         report["enrichment"]["warnings"][0]["code"],
@@ -616,4 +620,34 @@ fn verify_network_before_tracing() {
         "chain_mismatch"
     );
     s.join().unwrap();
+}
+
+#[test]
+fn contract_cache_reuses_verified_result() {
+    let f = transfer();
+    let verified = json!({"address":f["to"],"chainId":"1","match":"match","abi":[],"compilation":{"name":"WETH9"}});
+    let (url, server) = mock(vec![("GET", verified)]);
+    let args = [
+        "--file",
+        "fixtures/transfer.json",
+        "--chain-id",
+        "1",
+        "--auto-abi",
+        "--sourcify-url",
+        &url,
+    ];
+    let first = cli(&args, "", 0);
+    server.join().unwrap();
+    assert_eq!(
+        first["report"]["enrichment"]["contracts"][0]["cached"],
+        false
+    );
+    let second = cli(&args, "", 0);
+    assert_eq!(
+        second["report"]["enrichment"]["contracts"][0]["cached"],
+        true
+    );
+    assert_eq!(second["report"]["frames"][0]["contract"], "WETH9");
+    let uncached = cli(&[&args[..], &["--no-cache"]].concat(), "", 0);
+    assert!(uncached["report"]["frames"][0]["contract"].is_null());
 }

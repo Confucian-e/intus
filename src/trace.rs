@@ -67,6 +67,7 @@ struct Row {
     to: Option<String>,
     gas_used: Option<String>,
     selector: Option<String>,
+    contract: Option<String>,
     function: Option<String>,
     arguments: Option<Vec<Argument>>,
     /// Undecoded calldata, omitted in compact summaries.
@@ -114,6 +115,7 @@ impl Frame {
             to: self.to.map(|a| a.to_string()),
             gas_used: self.gas_used.map(|g| g.to_string()),
             selector: input.get(..4).map(hex::encode_prefixed),
+            contract: targets.iter().find_map(|a| decoder.names.get(a).cloned()),
             function,
             raw_input: (!compact && arguments.is_none() && !input.is_empty())
                 .then(|| hex::encode_prefixed(input)),

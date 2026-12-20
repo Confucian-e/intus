@@ -1,3 +1,4 @@
+mod cache;
 mod config;
 mod decode;
 mod enrich;
@@ -165,7 +166,7 @@ fn run(command: Command) -> Result<Outcome> {
             let mut decoder = decode::Decoder::load(abi)?;
             let mut frame = source::read(tx_hash, file, rpc_url.clone())?;
             options.chain_id = options.chain_id.or(expected);
-            let meta = enrich::prepare(options, tx_hash, rpc_url, &mut frame, &mut decoder.remote);
+            let meta = enrich::prepare(options, tx_hash, rpc_url, &mut frame, &mut decoder, &cfg);
             let report = trace::analyze(frame, tx_hash, &decoder, summary, meta, mapper);
             Ok(Outcome::Trace {
                 report: Box::new(report),

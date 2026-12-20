@@ -124,11 +124,12 @@ impl Report {
                     .diagnosis
                     .as_ref()
                     .is_some_and(|d| d.candidate_path == row.path);
-                let target = row
-                    .to
-                    .as_deref()
-                    .map(compact)
-                    .unwrap_or_else(|| row.op.clone());
+                let target = row.contract.clone().unwrap_or_else(|| {
+                    row.to
+                        .as_deref()
+                        .map(compact)
+                        .unwrap_or_else(|| row.op.clone())
+                });
                 let name = row
                     .function
                     .as_ref()

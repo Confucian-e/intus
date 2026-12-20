@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 
 pub struct Decoder {
+    pub names: std::collections::HashMap<Address, String>,
     local: Vec<JsonAbi>,
     pub remote: std::collections::HashMap<Address, JsonAbi>,
 }
@@ -100,6 +101,7 @@ impl Decoder {
         Ok(Self {
             local: list,
             remote: Default::default(),
+            names: Default::default(),
         })
     }
 
@@ -228,6 +230,7 @@ mod tests {
         let decoder = Decoder {
             local: vec![abi],
             remote: Default::default(),
+            names: Default::default(),
         };
         let call = decoder.function(&[], &input, Some(&output)).unwrap();
         let args = call.arguments.unwrap();
@@ -248,6 +251,7 @@ mod tests {
         let decoder = Decoder {
             local: local.into(),
             remote: Default::default(),
+            names: Default::default(),
         };
         assert!(
             decoder
