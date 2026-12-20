@@ -1,0 +1,247 @@
+use super::*;
+use std::{collections::HashMap, io::IsTerminal};
+use unicode_width::UnicodeWidthChar;
+
+fn safe(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            if c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}') {
+                '�'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+fn compact(s: &str) -> String {
+    if s.starts_with("0x") && s.len() > 18 && s.is_ascii() {
+        format!("{}…{}", &s[..8], &s[s.len() - 6..])
+    } else {
+        s.to_owned()
+    }
+}
+pub(crate) fn group(raw: &str) -> String {
+    let mut text = String::new();
+    for (i, c) in raw.char_indices() {
+        if i > 0 && (raw.len() - i).is_multiple_of(3) {
+            text.push(',')
+        }
+        text.push(c)
+    }
+    text
+}
+struct Screen {
+    color: bool,
+    width: usize,
+}
+impl Screen {
+    fn line(&self, style: &str, text: &str) {
+        let mut line = String::new();
+        let mut n = 0;
+        for c in safe(text).chars() {
+            n += c.width().unwrap_or(0);
+            if n >= self.width {
+                line.push('…');
+                break;
+            }
+            line.push(c)
+        }
+        if self.color && !style.is_empty() {
+            println!("\x1b[{style}m{line}\x1b[0m")
+        } else {
+            println!("{line}")
+        }
+    }
+    fn section(&self, name: &str) {
+        println!();
+        self.line("1;36", name)
+    }
+}
+impl Report {
+    pub fn print(&self) {
+        let ui = Screen {
+            color: std::io::stdout().is_terminal()
+                && std::env::var_os("NO_COLOR").is_none()
+                && std::env::var("TERM").as_deref() != Ok("dumb"),
+            width: std::env::var("COLUMNS")
+                .ok()
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(100)
+                .clamp(32, 240),
+        };
+        let (style, status) = match self.status {
+            Status::Success => ("1;32", "✓ Success"),
+            Status::Reverted => ("1;31", "✗ Reverted"),
+            Status::Failed => ("1;31", "✗ Failed"),
+        };
+        ui.line(
+            "1;36",
+            &format!(
+                "intus   ·   {}",
+                self.enrichment
+                    .network
+                    .as_deref()
+                    .unwrap_or(if self.tx_hash.is_some() {
+                        "Unknown network"
+                    } else {
+                        "Local trace"
+                    })
+            ),
+        );
+        ui.line(
+            style,
+            &format!(
+                "{status}{}   ·   {} calls, {} failed",
+                self.gas_used
+                    .as_deref()
+                    .map(|g| format!("   ·   {} gas", group(g)))
+                    .unwrap_or_default(),
+                self.frame_count,
+                self.failed_count
+            ),
+        );
+        if let Some(h) = &self.tx_hash {
+            ui.line("2", &compact(h))
+        }
+        if let Some(rows) = &self.frames {
+            ui.section("Trace");
+            let mut last = HashMap::new();
+            for row in rows {
+                if let Some((parent, _)) = row.path.rsplit_once('.') {
+                    last.insert(parent, row.path.as_str());
+                }
+            }
+            let mut branches: Vec<&str> = Vec::new();
+            for row in rows {
+                branches.truncate(row.path.matches('.').count().saturating_sub(1));
+                let mut prefix = branches.concat();
+                if let Some((parent, _)) = row.path.rsplit_once('.') {
+                    let end = last[parent] == row.path;
+                    prefix.push_str(if end { "└─ " } else { "├─ " });
+                    branches.push(if end { "   " } else { "│  " });
+                }
+                let mark = self
+                    .diagnosis
+                    .as_ref()
+                    .is_some_and(|d| d.candidate_path == row.path);
+                let target = row
+                    .to
+                    .as_deref()
+                    .map(compact)
+                    .unwrap_or_else(|| row.op.clone());
+                let name = row
+                    .function
+                    .as_ref()
+                    .or(row.selector.as_ref())
+                    .map(|s| format!(".{s}"))
+                    .unwrap_or_default();
+                let error = if mark {
+                    "  ✗ candidate"
+                } else if row.error.is_some() || row.revert_reason.is_some() {
+                    "  ✗"
+                } else {
+                    ""
+                };
+                ui.line(
+                    if mark { "1;31" } else { "" },
+                    &format!("{prefix}{target}{name}{error}  {}", row.op),
+                );
+                let indent = branches.concat() + "   ";
+                if let Some(a) = &row.implementation {
+                    ui.line("2", &format!("{indent}↳ implementation {}", compact(a)))
+                }
+                for (label, values) in [("in", &row.arguments), ("out", &row.returns)] {
+                    if let Some(args) = values {
+                        for arg in args {
+                            let value = arg
+                                .value
+                                .as_str()
+                                .map(str::to_owned)
+                                .unwrap_or_else(|| arg.value.to_string());
+                            ui.line(
+                                "2",
+                                &format!(
+                                    "{indent}{label}  {}  {value}",
+                                    if arg.name.is_empty() { "_" } else { &arg.name }
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(d) = &self.diagnosis {
+            ui.section("Failure");
+            let row = &d.frame;
+            let evidence = match d.evidence {
+                Evidence::TopLevel => "top-level failure",
+                Evidence::MatchingRevertData => "matching revert bytes",
+                Evidence::AmbiguousChildren => "multiple matching children",
+                Evidence::UnmatchedChildFailure => "child cause uncertain",
+            };
+            ui.line(
+                "2",
+                &format!("  Candidate {} · {evidence}", d.candidate_path),
+            );
+            ui.line(
+                "",
+                &format!(
+                    "  {}  {}",
+                    row.to.as_deref().unwrap_or("-"),
+                    row.function.as_deref().unwrap_or(&row.op)
+                ),
+            );
+            if let Some(decoded) = &row.decoded {
+                let title = if decoded.signature == "Panic(uint256)" {
+                    format!(
+                        "Panic(0x{:x})",
+                        decoded.arguments[0]
+                            .as_str()
+                            .and_then(|s| s.parse::<U256>().ok())
+                            .unwrap_or_default()
+                    )
+                } else {
+                    decoded.signature.clone()
+                };
+                ui.line("1;31", &format!("  {title}"));
+                if let Some(reason) = &decoded.reason {
+                    ui.line("", &format!("  {reason}"))
+                } else {
+                    ui.line(
+                        "",
+                        &format!("  {}", serde_json::Value::Array(decoded.arguments.clone())),
+                    )
+                }
+            } else {
+                ui.line(
+                    "31",
+                    &format!(
+                        "  {}",
+                        row.revert_reason
+                            .as_ref()
+                            .or(row.error.as_ref())
+                            .map_or("Unknown failure", String::as_str)
+                    ),
+                );
+                if let Some(data) = row.revert_data.as_deref().filter(|v| v.len() >= 10) {
+                    ui.line("", &format!("  Unknown revert selector  {}", &data[..10]));
+                    ui.line("2", &format!("  Data  {data}"));
+                }
+            }
+            if let Some(loc) = &d.location {
+                ui.section("Source");
+                ui.line(
+                    "",
+                    &format!(
+                        "  {}:{}:{}  ·  {} at PC {}",
+                        loc.file, loc.line, loc.column, loc.opcode, loc.pc
+                    ),
+                );
+                ui.line("", &format!("  {}", loc.snippet))
+            }
+        }
+        for w in &self.enrichment.warnings {
+            eprintln!("warning {} {}", w.code, w.address.as_deref().unwrap_or(""))
+        }
+    }
+}

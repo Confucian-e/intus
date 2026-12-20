@@ -11,6 +11,16 @@ fn cli(args: &[&str], input: &str, exit: i32) -> Value {
         .arg("--json")
         .args(args)
         .env_remove("INTUS_RPC_URL")
+        .env_remove("ETHERSCAN_API_KEY")
+        .env_remove("INTUS_CONFIG")
+        .env(
+            "XDG_CONFIG_HOME",
+            std::env::current_dir().unwrap().join("target/empty-config"),
+        )
+        .env(
+            "XDG_CACHE_HOME",
+            std::env::current_dir().unwrap().join("target/test-cache"),
+        )
         .env_remove("ALL_PROXY")
         .env_remove("HTTP_PROXY")
         .env_remove("http_proxy")
@@ -542,6 +552,7 @@ fn live_source_mapping_uses_candidate_code() {
     let code = serde_json::from_str(include_str!("../fixtures/source-map/code.json")).unwrap();
     let (url, server) = mock(vec![
         ("debug_traceTransaction", trace),
+        ("eth_chainId", json!("0x1")),
         ("debug_traceTransaction", steps),
         ("eth_getTransactionReceipt", json!({"blockNumber":"0xabc"})),
         ("eth_getCode", code),
@@ -560,9 +571,9 @@ fn live_source_mapping_uses_candidate_code() {
         0,
     );
     let seen = server.join().unwrap();
-    assert_eq!(seen[1][1]["disableStack"], true);
-    assert_eq!(seen[3][0].as_str().unwrap().to_lowercase(), target);
-    assert_eq!(seen[3][1], "0xabc");
+    assert_eq!(seen[2][1]["disableStack"], true);
+    assert_eq!(seen[4][0].as_str().unwrap().to_lowercase(), target);
+    assert_eq!(seen[4][1], "0xabc");
     assert_eq!(
         v["report"]["diagnosis"]["location"]["code_source"],
         "block_end"
@@ -585,4 +596,24 @@ fn malformed_opcodes_report_json_error() {
         2,
     );
     assert_eq!(v["code"], "invalid_opcodes");
+}
+
+#[test]
+fn shorthand_and_legacy_are_equivalent() {
+    let opts = ["--file", "fixtures/revert.json", "--chain-id", "1"];
+    let v = cli(&opts, "", 0);
+    assert_eq!(v, cli(&[&["trace"][..], &opts].concat(), "", 0));
+    assert_eq!(v["report"]["enrichment"]["network"], "Ethereum");
+    assert_eq!(v["report"]["gas_used"], "4660");
+}
+
+#[test]
+fn verify_network_before_tracing() {
+    let (url, s) = mock(vec![("eth_chainId", json!("0x1"))]);
+    let h = format!("0x{}", "bb".repeat(32));
+    assert_eq!(
+        cli(&[&h, "--rpc-url", &url, "--chain", "base"], "", 2)["code"],
+        "chain_mismatch"
+    );
+    s.join().unwrap();
 }

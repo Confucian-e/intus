@@ -17,7 +17,7 @@ pub struct Options {
     #[arg(long)]
     pub auto_abi: bool,
     /// Required for saved traces with --auto-abi. Live traces query eth_chainId
-    #[arg(long,requires="auto_abi",requires="file",value_parser=clap::value_parser!(u64).range(1..))]
+    #[arg(long,requires="file",value_parser=clap::value_parser!(u64).range(1..))]
     pub chain_id: Option<u64>,
     /// Override the Sourcify server base URL
     #[arg(long, requires = "auto_abi")]
@@ -29,6 +29,7 @@ pub struct Options {
 
 #[derive(Default, Serialize, JsonSchema)]
 pub struct Metadata {
+    pub network: Option<String>,
     pub chain_id: Option<String>,
     pub block_number: Option<String>,
     pub verified_abis: Vec<String>,
@@ -102,20 +103,18 @@ pub fn prepare(
     {
         crate::proxy::resolve(frame, hash, &rpc, &mut meta);
     }
+    let id = opts.chain_id.or_else(|| hash.and_then(|_| chain_id(&rpc)));
+    let Some(chain) = id else {
+        if hash.is_some() {
+            meta.warn("chain_id_unavailable", None)
+        }
+        return meta;
+    };
+    meta.network = Some(crate::config::network(chain));
+    meta.chain_id = Some(chain.to_string());
     if !opts.auto_abi {
         return meta;
     }
-    let chain = opts.chain_id.or_else(|| {
-        let v = source::request(rpc, "eth_chainId", json!([])).ok()?;
-        serde_json::from_value::<U64>(v["result"].clone())
-            .ok()
-            .map(|v| v.to::<u64>())
-    });
-    let Some(chain) = chain else {
-        meta.warn("chain_id_unavailable", None);
-        return meta;
-    };
-    meta.chain_id = Some(chain.to_string());
     let base = opts
         .sourcify_url
         .as_deref()
@@ -149,4 +148,10 @@ pub fn prepare(
         }
     }
     meta
+}
+pub fn chain_id(rpc: &Option<String>) -> Option<u64> {
+    let v = source::request(rpc.clone(), "eth_chainId", json!([])).ok()?;
+    serde_json::from_value::<U64>(v["result"].clone())
+        .ok()
+        .map(|v| v.to::<u64>())
 }

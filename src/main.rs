@@ -1,3 +1,4 @@
+mod config;
 mod decode;
 mod enrich;
 mod proxy;
@@ -12,7 +13,11 @@ use serde::Serialize;
 use std::{path::PathBuf, process::ExitCode};
 
 #[derive(Parser)]
-#[command(version, about = "Inspect EVM transactions with Intus")]
+#[command(
+    version,
+    about = "Inspect EVM transactions with Intus",
+    after_help = "Shortcuts: intus <TX_HASH> [OPTIONS] or intus --file <PATH> [OPTIONS]. See intus trace --help."
+)]
 struct Cli {
     /// Emit one versioned JSON document, including on errors
     #[arg(long, global = true)]
@@ -26,29 +31,46 @@ enum Command {
     /// Validate and normalize a transaction hash locally
     Check { tx_hash: TxHash },
     /// Inspect a transaction via debug_traceTransaction or a saved Geth callTracer result
-    #[command(group(clap::ArgGroup::new("source").required(true).args(["tx_hash","file"])))]
-    Trace {
-        /// Transaction to fetch using INTUS_RPC_URL
-        tx_hash: Option<TxHash>,
-        /// Read a call tree or RPC response from a file (- for stdin)
-        #[arg(long)]
-        file: Option<PathBuf>,
-        /// HTTP(S) endpoint. Prefer INTUS_RPC_URL for private URLs
-        #[arg(long, requires = "tx_hash")]
-        rpc_url: Option<String>,
-        /// Load ABI array or compiler artifact (repeatable)
-        #[arg(long)]
-        abi: Vec<PathBuf>,
-        /// Omit individual frames, retaining diagnosis and counts
-        #[arg(long)]
-        summary: bool,
-        #[command(flatten)]
-        options: enrich::Options,
-        #[command(flatten)]
-        mapping: sourcemap::SourceOptions,
-    },
+    Trace(Box<TraceArgs>),
     /// Print JSON Schema for --json responses
     Schema,
+}
+#[derive(clap::Args)]
+#[command(group(clap::ArgGroup::new("source").required(true).args(["tx_hash","file"])))]
+struct TraceArgs {
+    /// JSON configuration file (defaults to INTUS_CONFIG or user config)
+    #[arg(long)]
+    config: Option<PathBuf>,
+    /// Select and verify network by name or numeric ID
+    #[arg(long,value_parser=config::chain,requires="tx_hash")]
+    chain: Option<u64>,
+    /// Disable configured third-party ABI lookups
+    #[arg(long, conflicts_with = "auto_abi")]
+    no_auto_abi: bool,
+    /// Disable configured storage-based proxy checks
+    #[arg(long, conflicts_with = "resolve_proxy")]
+    no_resolve_proxy: bool,
+    /// Skip reading and writing the metadata cache
+    #[arg(long)]
+    no_cache: bool,
+    /// Transaction to fetch using INTUS_RPC_URL
+    tx_hash: Option<TxHash>,
+    /// Read a call tree or RPC response from a file (- for stdin)
+    #[arg(long)]
+    file: Option<PathBuf>,
+    /// HTTP(S) endpoint. Prefer INTUS_RPC_URL for private URLs
+    #[arg(long, requires = "tx_hash")]
+    rpc_url: Option<String>,
+    /// Load ABI array or compiler artifact (repeatable)
+    #[arg(long)]
+    abi: Vec<PathBuf>,
+    /// Omit individual frames, retaining diagnosis and counts
+    #[arg(long)]
+    summary: bool,
+    #[command(flatten)]
+    options: enrich::Options,
+    #[command(flatten)]
+    mapping: sourcemap::SourceOptions,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -93,15 +115,45 @@ fn run(command: Command) -> Result<Outcome> {
         Command::Check { tx_hash } => Ok(Outcome::Check {
             tx_hash: tx_hash.to_string(),
         }),
-        Command::Trace {
-            tx_hash,
-            file,
-            rpc_url,
-            abi,
-            summary,
-            options,
-            mapping,
-        } => {
+        Command::Trace(args) => {
+            let TraceArgs {
+                config,
+                chain,
+                no_auto_abi,
+                no_resolve_proxy,
+                no_cache,
+                tx_hash,
+                file,
+                rpc_url,
+                abi,
+                summary,
+                mut options,
+                mapping,
+            } = *args;
+            let mut cfg = config::Config::load(config)?;
+            cfg.no_cache |= no_cache;
+            let rpc_url = cfg.endpoint(rpc_url, chain);
+            if tx_hash.is_some() {
+                options.auto_abi |= cfg.auto_abi && !no_auto_abi;
+                options.resolve_proxy |= cfg.resolve_proxy && !no_resolve_proxy;
+            }
+            let expected = if let Some(id) = chain {
+                let actual = enrich::chain_id(&rpc_url).ok_or(fail(
+                    "chain_id_unavailable",
+                    "Cannot verify the selected network.",
+                    4,
+                ))?;
+                if actual != id {
+                    return Err(fail(
+                        "chain_mismatch",
+                        "RPC chain ID differs from --chain.",
+                        2,
+                    ));
+                }
+                Some(id)
+            } else {
+                None
+            };
             if options.auto_abi && file.is_some() && options.chain_id.is_none() {
                 return Err(fail(
                     "missing_chain_id",
@@ -112,6 +164,7 @@ fn run(command: Command) -> Result<Outcome> {
             let mapper = mapping.load(tx_hash, rpc_url.clone())?;
             let mut decoder = decode::Decoder::load(abi)?;
             let mut frame = source::read(tx_hash, file, rpc_url.clone())?;
+            options.chain_id = options.chain_id.or(expected);
             let meta = enrich::prepare(options, tx_hash, rpc_url, &mut frame, &mut decoder.remote);
             let report = trace::analyze(frame, tx_hash, &decoder, summary, meta, mapper);
             Ok(Outcome::Trace {
@@ -127,7 +180,24 @@ fn main() -> ExitCode {
         .skip(1)
         .take_while(|s| s != "--")
         .any(|s| s == "--json");
-    let result = match Cli::try_parse() {
+    let mut args: Vec<_> = std::env::args_os().collect();
+    if let Some(arg) = args.iter().skip(1).find(|a| *a != "--json")
+        && ![
+            "trace",
+            "check",
+            "schema",
+            "help",
+            "--help",
+            "-h",
+            "--version",
+            "-V",
+        ]
+        .iter()
+        .any(|s| arg == *s)
+    {
+        args.insert(1, "trace".into());
+    }
+    let result = match Cli::try_parse_from(args) {
         Ok(Cli {
             command: Command::Schema,
             ..

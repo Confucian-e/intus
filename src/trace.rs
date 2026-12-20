@@ -26,6 +26,7 @@ pub struct Frame {
 
 #[derive(Serialize, JsonSchema)]
 pub struct Report {
+    gas_used: Option<String>,
     tx_hash: Option<String>,
     status: Status,
     enrichment: Metadata,
@@ -218,6 +219,7 @@ pub fn analyze(
         .failed()
         .then(|| frame.diagnose(decoder, mapper, &mut enrichment));
     let mut report = Report {
+        gas_used: frame.gas_used.map(|g| g.to_string()),
         tx_hash: hash.map(|h| h.to_string()),
         status,
         enrichment,
@@ -230,123 +232,4 @@ pub fn analyze(
     report
 }
 
-fn safe(s: &str) -> String {
-    s.chars().flat_map(char::escape_debug).collect()
-}
-impl Report {
-    pub fn print(&self) {
-        println!(
-            "{}  |  {} calls, {} failed",
-            match self.status {
-                Status::Success => "SUCCESS",
-                Status::Reverted => "REVERTED",
-                Status::Failed => "FAILED",
-            },
-            self.frame_count,
-            self.failed_count
-        );
-        for warning in &self.enrichment.warnings {
-            eprintln!(
-                "warning {} {}",
-                warning.code,
-                warning.address.as_deref().unwrap_or("")
-            );
-        }
-        if let Some(rows) = &self.frames {
-            for row in rows {
-                println!(
-                    "{}{} {} {} {} {}",
-                    "  ".repeat(row.path.matches('.').count()),
-                    row.path,
-                    safe(&row.op),
-                    row.to.as_deref().unwrap_or("-"),
-                    safe(
-                        row.function
-                            .as_ref()
-                            .or(row.selector.as_ref())
-                            .map_or("", String::as_str)
-                    ),
-                    safe(row.error.as_deref().unwrap_or(""))
-                );
-                row.details();
-            }
-        }
-        if let Some(d) = &self.diagnosis {
-            println!(
-                "Failure candidate {} ({})",
-                d.candidate_path,
-                match d.evidence {
-                    Evidence::TopLevel => "top-level failure",
-                    Evidence::MatchingRevertData => "matching revert bytes",
-                    Evidence::AmbiguousChildren => "multiple matching children",
-                    Evidence::UnmatchedChildFailure => "cannot link child failure",
-                }
-            );
-            if let Some(loc) = &d.location {
-                println!(
-                    "  --> {}:{}:{} ({} at PC {})",
-                    safe(&loc.file),
-                    loc.line,
-                    loc.column,
-                    loc.opcode,
-                    loc.pc
-                );
-                println!("      {}", safe(&loc.snippet).replace(r#"\""#, "\""));
-            }
-            let row = &d.frame;
-            if self.frames.is_none() {
-                println!(
-                    "{} {} {}",
-                    safe(&row.op),
-                    row.to.as_deref().unwrap_or("-"),
-                    safe(row.function.as_deref().unwrap_or(""))
-                );
-                row.details();
-            }
-            if let Some(decoded) = &row.decoded {
-                println!(
-                    "{} {}",
-                    safe(&decoded.signature),
-                    serde_json::Value::Array(decoded.arguments.clone())
-                );
-                if let Some(reason) = &decoded.reason {
-                    println!("{}", safe(reason))
-                }
-            } else {
-                println!(
-                    "{}",
-                    safe(
-                        row.revert_reason
-                            .as_ref()
-                            .or(row.error.as_ref())
-                            .map_or("unknown", String::as_str)
-                    )
-                );
-                if let Some(raw) = &row.revert_data
-                    && raw != "0x"
-                {
-                    println!("{raw}")
-                }
-            }
-        }
-    }
-}
-
-impl Row {
-    fn details(&self) {
-        let pad = "  ".repeat(self.path.matches('.').count() + 1);
-        if let Some(target) = &self.implementation {
-            println!(
-                "{pad}implementation {target} ({})",
-                self.implementation_evidence.as_deref().unwrap_or_default()
-            );
-        }
-        for (label, values) in [("args", &self.arguments), ("returns", &self.returns)] {
-            if let Some(items) = values
-                && !items.is_empty()
-            {
-                println!("{pad}{label} {}", serde_json::to_string(items).unwrap());
-            }
-        }
-    }
-}
+mod render;

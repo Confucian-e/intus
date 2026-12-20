@@ -14,10 +14,10 @@ pub struct Decoder {
 
 #[derive(serde::Serialize, schemars::JsonSchema)]
 pub struct Argument {
-    name: String,
+    pub name: String,
     #[serde(rename = "type")]
     ty: String,
-    value: Value,
+    pub value: Value,
 }
 
 fn params(names: &[Param], values: &[D]) -> Vec<Argument> {
