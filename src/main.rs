@@ -5,6 +5,7 @@ mod enrich;
 mod proxy;
 mod source;
 mod sourcemap;
+mod token;
 mod trace;
 
 use alloy::primitives::TxHash;
@@ -51,6 +52,12 @@ struct TraceArgs {
     /// Disable configured storage-based proxy checks
     #[arg(long, conflicts_with = "resolve_proxy")]
     no_resolve_proxy: bool,
+    /// Fetch symbol and decimals for live transfer calls too
+    #[arg(long, requires = "tx_hash")]
+    tokens: bool,
+    /// Disable historical token metadata reads
+    #[arg(long, conflicts_with = "tokens")]
+    no_tokens: bool,
     /// Skip reading and writing the metadata cache
     #[arg(long)]
     no_cache: bool,
@@ -65,6 +72,9 @@ struct TraceArgs {
     /// Load ABI array or compiler artifact (repeatable)
     #[arg(long)]
     abi: Vec<PathBuf>,
+    /// Print each decoded argument and return value in terminal output
+    #[arg(short, long, conflicts_with = "summary")]
+    verbose: bool,
     /// Omit individual frames, retaining diagnosis and counts
     #[arg(long)]
     summary: bool,
@@ -123,11 +133,14 @@ fn run(command: Command) -> Result<Outcome> {
                 no_auto_abi,
                 no_resolve_proxy,
                 no_cache,
+                tokens,
+                no_tokens,
                 tx_hash,
                 file,
                 rpc_url,
                 abi,
                 summary,
+                verbose,
                 mut options,
                 mapping,
             } = *args;
@@ -166,8 +179,28 @@ fn run(command: Command) -> Result<Outcome> {
             let mut decoder = decode::Decoder::load(abi)?;
             let mut frame = source::read(tx_hash, file, rpc_url.clone())?;
             options.chain_id = options.chain_id.or(expected);
-            let meta = enrich::prepare(options, tx_hash, rpc_url, &mut frame, &mut decoder, &cfg);
-            let report = trace::analyze(frame, tx_hash, &decoder, summary, meta, mapper);
+            let mut meta = enrich::prepare(
+                options,
+                tx_hash,
+                rpc_url.clone(),
+                &mut frame,
+                &mut decoder,
+                &cfg,
+            );
+            if let Some(hash) = tx_hash
+                && !no_tokens
+            {
+                token::enrich(
+                    &mut frame,
+                    hash,
+                    &rpc_url,
+                    &cfg,
+                    tokens || cfg.tokens,
+                    &mut meta,
+                );
+            }
+            let mut report = trace::analyze(frame, tx_hash, &decoder, summary, meta, mapper);
+            report.verbose = verbose;
             Ok(Outcome::Trace {
                 report: Box::new(report),
             })

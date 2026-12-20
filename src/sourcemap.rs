@@ -21,12 +21,14 @@ pub struct SourceOptions {
 
 #[derive(Serialize, JsonSchema)]
 pub struct Location {
+    #[serde(skip)]
+    pub context: Vec<(usize, String)>,
     pub contract: String,
     pub file: String,
     pub line: usize,
     pub column: usize,
-    end_line: usize,
-    end_column: usize,
+    pub end_line: usize,
+    pub end_column: usize,
     byte_offset: usize,
     byte_length: usize,
     pub pc: usize,
@@ -368,7 +370,15 @@ fn map(build: &Value, code: &[u8], step: &Step, creation: bool, origin: &str) ->
     let slice = text.get(offset..end).ok_or("invalid_source_span")?;
     let (line, column) = position(&text[..offset]);
     let (end_line, end_column) = position(&text[..end]);
+    let context = text
+        .lines()
+        .enumerate()
+        .skip(line.saturating_sub(3))
+        .take_while(|(i, _)| *i < line + 2)
+        .map(|(i, s)| (i + 1, s.to_owned()))
+        .collect();
     Ok(Location {
+        context,
         contract,
         file: file.clone(),
         line,

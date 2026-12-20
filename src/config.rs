@@ -41,6 +41,7 @@ pub fn chain(s: &str) -> std::result::Result<u64, String> {
 pub struct Config {
     pub rpc_url: Option<String>,
     pub networks: HashMap<String, String>,
+    pub tokens: bool,
     pub auto_abi: bool,
     pub resolve_proxy: bool,
     pub etherscan_api_key: Option<String>,

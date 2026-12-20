@@ -181,6 +181,14 @@ impl Decoder {
             }
             let arguments: Vec<_> = args.iter().map(format_value).collect();
             let reason = match signature.as_str() {
+                "ReturnAmountIsNotEnough()" => {
+                    Some("Swap output was below the minimum required amount.".into())
+                }
+                "OwnableUnauthorizedAccount(address)" => Some(format!(
+                    "Caller {} is not the contract owner.",
+                    arguments[0].as_str()?
+                )),
+                "EnforcedPause()" => Some("The contract is paused.".into()),
                 "Error(string)" => Some(arguments[0].as_str()?.to_owned()),
                 "Panic(uint256)" => Some(panic_reason(arguments[0].as_str()?).into()),
                 "ERC20InsufficientAllowance(address,uint256,uint256)" => Some(format!(

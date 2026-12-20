@@ -124,32 +124,53 @@ impl Report {
                     .diagnosis
                     .as_ref()
                     .is_some_and(|d| d.candidate_path == row.path);
-                let target = row.contract.clone().unwrap_or_else(|| {
-                    row.to
-                        .as_deref()
-                        .map(compact)
-                        .unwrap_or_else(|| row.op.clone())
-                });
+                let target = row
+                    .token
+                    .as_ref()
+                    .map(|t| t.symbol.clone())
+                    .or_else(|| row.contract.clone())
+                    .unwrap_or_else(|| {
+                        row.to
+                            .as_deref()
+                            .map(compact)
+                            .unwrap_or_else(|| row.op.clone())
+                    });
                 let name = row
                     .function
                     .as_ref()
                     .or(row.selector.as_ref())
                     .map(|s| format!(".{s}"))
                     .unwrap_or_default();
+                let name = if !self.verbose && row.function.is_some() {
+                    format!("{}()", name.split('(').next().unwrap_or(""))
+                } else {
+                    name
+                };
+                let amount = match (&row.transfer_amount, &row.token) {
+                    (Some(a), Some(t)) => format!("  {} {}", a.formatted, t.symbol),
+                    _ => String::new(),
+                };
                 let error = if mark {
                     "  ✗ candidate"
                 } else if row.error.is_some() || row.revert_reason.is_some() {
-                    "  ✗"
+                    if matches!(self.status, Status::Success) {
+                        "  ✗ handled"
+                    } else {
+                        "  ✗"
+                    }
                 } else {
                     ""
                 };
                 ui.line(
                     if mark { "1;31" } else { "" },
-                    &format!("{prefix}{target}{name}{error}  {}", row.op),
+                    &format!("{prefix}{target}{name}{error}{amount}  {}", row.op),
                 );
                 let indent = branches.concat() + "   ";
                 if let Some(a) = &row.implementation {
                     ui.line("2", &format!("{indent}↳ implementation {}", compact(a)))
+                }
+                if !self.verbose {
+                    continue;
                 }
                 for (label, values) in [("in", &row.arguments), ("out", &row.returns)] {
                     if let Some(args) = values {
@@ -205,9 +226,45 @@ impl Report {
                     decoded.signature.clone()
                 };
                 ui.line("1;31", &format!("  {title}"));
-                if let Some(reason) = &decoded.reason {
+                if let Some(a) = &d.amounts {
+                    let (available, required, shortfall, unit) = match (&a.formatted, &row.token) {
+                        (Some(v), Some(t)) => {
+                            (&v.available, &v.required, &v.shortfall, t.symbol.as_str())
+                        }
+                        _ => (&a.available, &a.required, &a.shortfall, "raw units"),
+                    };
+                    if let Some(t) = &row.token {
+                        ui.line("", &format!("  Token       {}  {}", t.symbol, t.address));
+                    }
+                    ui.line(
+                        "",
+                        &format!(
+                            "  {:11} {}",
+                            if a.role == "sender" {
+                                "Sender"
+                            } else {
+                                "Spender"
+                            },
+                            a.account
+                        ),
+                    );
+                    for (label, value) in [
+                        ("Required", Some(required)),
+                        ("Available", Some(available)),
+                        ("Shortfall", shortfall.as_ref()),
+                    ] {
+                        if let Some(value) = value {
+                            let (integer, rest) =
+                                value.split_at(value.find('.').unwrap_or(value.len()));
+                            ui.line(
+                                if label == "Shortfall" { "1;31" } else { "" },
+                                &format!("  {label:11} {}{rest} {unit}", group(integer)),
+                            )
+                        }
+                    }
+                } else if let Some(reason) = &decoded.reason {
                     ui.line("", &format!("  {reason}"))
-                } else {
+                } else if !decoded.arguments.is_empty() {
                     ui.line(
                         "",
                         &format!("  {}", serde_json::Value::Array(decoded.arguments.clone())),
@@ -238,7 +295,42 @@ impl Report {
                         loc.file, loc.line, loc.column, loc.opcode, loc.pc
                     ),
                 );
-                ui.line("", &format!("  {}", loc.snippet))
+                use unicode_width::UnicodeWidthStr;
+                let gutter = (loc.line + 2).to_string().len();
+                for (n, original) in &loc.context {
+                    let style = if *n == loc.line { "1" } else { "2" };
+                    let text = safe(&original.replace('\t', "    "));
+                    ui.line(style, &format!("  {n:gutter$} │ {text}"));
+                    if *n == loc.line {
+                        let width = |chars: usize| {
+                            safe(
+                                &original
+                                    .chars()
+                                    .take(chars)
+                                    .collect::<String>()
+                                    .replace('\t', "    "),
+                            )
+                            .width()
+                        };
+                        let start = width(loc.column - 1);
+                        let end = if loc.end_line == *n {
+                            width(loc.end_column - 1)
+                        } else {
+                            text.width()
+                        };
+                        if start + gutter + 6 < ui.width {
+                            ui.line(
+                                "1;31",
+                                &format!(
+                                    "  {} │ {}{}",
+                                    " ".repeat(gutter),
+                                    " ".repeat(start),
+                                    "^".repeat(end.saturating_sub(start).clamp(1, ui.width))
+                                ),
+                            );
+                        }
+                    }
+                }
             }
         }
         for w in &self.enrichment.warnings {

@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase")]
 pub struct Frame {
     #[serde(skip)]
+    pub(crate) token: Option<crate::token::Token>,
+    #[serde(skip)]
     pub(crate) historical: Option<crate::proxy::Target>,
     #[serde(rename = "type")]
     pub(crate) op: String,
@@ -26,6 +28,8 @@ pub struct Frame {
 
 #[derive(Serialize, JsonSchema)]
 pub struct Report {
+    #[serde(skip)]
+    pub verbose: bool,
     gas_used: Option<String>,
     tx_hash: Option<String>,
     status: Status,
@@ -45,6 +49,8 @@ enum Status {
 #[derive(Serialize, JsonSchema)]
 struct Diagnosis {
     #[serde(skip_serializing_if = "Option::is_none")]
+    amounts: Option<crate::token::Amounts>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     location: Option<crate::sourcemap::Location>,
     candidate_path: String,
     evidence: Evidence,
@@ -61,6 +67,10 @@ enum Evidence {
 
 #[derive(Serialize, JsonSchema)]
 struct Row {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transfer_amount: Option<crate::token::Transfer>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    token: Option<crate::token::Token>,
     path: String,
     op: String,
     from: String,
@@ -109,6 +119,11 @@ impl Frame {
             .unwrap_or_default();
         let implementation = self.implementation();
         Row {
+            transfer_amount: self
+                .token
+                .as_ref()
+                .and_then(|t| crate::token::transfer(t, input)),
+            token: self.token.clone(),
             path,
             op: self.op.clone(),
             from: self.from.to_string(),
@@ -188,11 +203,13 @@ impl Frame {
                     None
                 }
             });
+        let frame = current.row(path.clone(), decoder, true);
         Diagnosis {
+            amounts: crate::token::amounts(frame.decoded.as_ref(), frame.token.as_ref()),
             location,
             candidate_path: path.clone(),
             evidence,
-            frame: current.row(path, decoder, true),
+            frame,
         }
     }
 }
@@ -221,6 +238,7 @@ pub fn analyze(
         .failed()
         .then(|| frame.diagnose(decoder, mapper, &mut enrichment));
     let mut report = Report {
+        verbose: false,
         gas_used: frame.gas_used.map(|g| g.to_string()),
         tx_hash: hash.map(|h| h.to_string()),
         status,

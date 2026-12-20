@@ -651,3 +651,70 @@ fn contract_cache_reuses_verified_result() {
     let uncached = cli(&[&args[..], &["--no-cache"]].concat(), "", 0);
     assert!(uncached["report"]["frames"][0]["contract"].is_null());
 }
+
+#[test]
+fn allowance_uses_proxy_at_receipt_block() {
+    let mut f = forwarded();
+    let payload = json!(format!(
+        "0xfb8f41b2{:064x}{:064x}{:064x}",
+        1, 500000000, 1000000000
+    ));
+    for path in ["", "/calls/0"] {
+        let frame = f.pointer_mut(path).unwrap();
+        frame["error"] = json!("execution reverted");
+        frame["output"] = payload.clone();
+        frame["input"] = json!(format!("0x23b872dd{:064x}{:064x}{:064x}", 1, 2, 1000000000));
+    }
+    let (url, s) = mock(vec![
+        ("debug_traceTransaction", f.clone()),
+        ("eth_chainId", json!("0x1")),
+        ("eth_getTransactionReceipt", json!({"blockNumber":"0x12"})),
+        ("eth_call", json!(format!("0x{:064x}", 6))),
+        ("eth_call", json!(format!("0x{:0<64}", "55534443"))),
+    ]);
+    let hash = format!("0x{}", "cd".repeat(32));
+    let v = cli(&[&hash, "--rpc-url", &url, "--summary"], "", 0);
+    let seen = s.join().unwrap();
+    for call in &seen[3..] {
+        assert_eq!(
+            call[0]["to"].as_str().unwrap().to_lowercase(),
+            f["to"].as_str().unwrap().to_lowercase()
+        );
+        assert_eq!(call[1], "0x12");
+    }
+    let d = &v["report"]["diagnosis"];
+    assert_eq!(d["amounts"]["shortfall"], "500000000");
+    assert_eq!(d["amounts"]["formatted"]["shortfall"], "500");
+    assert_eq!(d["amounts"]["formatted"]["required"], "1000");
+    assert_eq!(d["frame"]["token"]["symbol"], "USDC");
+    assert_eq!(d["frame"]["transfer_amount"]["formatted"], "1000");
+    assert_eq!(d["candidate_path"], "0.0");
+    let offline = trace(f);
+    assert_eq!(offline["diagnosis"]["amounts"]["shortfall"], "500000000");
+    assert!(offline["diagnosis"]["amounts"]["formatted"].is_null());
+}
+
+#[test]
+fn terminal_context_and_tree_are_plain_when_piped() {
+    let out = Command::new(env!("CARGO_BIN_EXE_intus"))
+        .args([
+            "--file",
+            "fixtures/source-map/trace.json",
+            "--build-info",
+            "fixtures/source-map/build-info.json",
+            "--opcodes",
+            "fixtures/source-map/opcodes.json",
+            "--runtime-code",
+            "fixtures/source-map/code.json",
+        ])
+        .env("COLUMNS", "96")
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        text.contains("└─ ")
+            && text.contains("5 │         require")
+            && text.contains("│         ^^^")
+    );
+    assert!(!text.contains('\x1b'));
+}
