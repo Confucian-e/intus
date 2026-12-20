@@ -1,3 +1,6 @@
+<p align="center">
+  <img src="docs/intus.svg" width="128" height="128" alt="Intus logo">
+</p>
 <h1 align="center">Intus</h1>
 <p align="center"><em>Veritas intus.</em></p>
 <p align="center"><strong>Trace an EVM revert from the transaction hash to the failing call.</strong><br>

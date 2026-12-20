@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">Intus — nested call paths around an amber core</title>
+  <g transform="translate(128 128) scale(.8660254 1)" fill="#5255e5">
+    <path fill-rule="evenodd" d="M0-112 112-56V56L0 112-112 56V-56ZM0-80 80-40V40L0 80-80 40V-40Z"/>
+    <path fill="#8382fa" d="M32-96 112-56V-24L0-80ZM-32 96-112 56V-24L-80-40V40L0 80Z"/>
+    <path fill-rule="evenodd" d="M0-62 62-31V31L0 62-62 31V-31ZM0-34 34-17V17L0 34-34 17V-17Z"/>
+    <path fill="#8382fa" d="M0-62V-34L-62-3V-31ZM0 34 62 3V31L28 48Z"/>
+    <path fill="#ff901a" d="M0-19 19-9.5V9.5L0 19-19 9.5V-9.5Z"/>
+  </g>
+</svg>
