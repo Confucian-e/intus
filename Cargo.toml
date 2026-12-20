@@ -2,9 +2,15 @@
 name = "intus"
 version = "0.1.0"
 edition = "2024"
+description = "A lightweight, agent-friendly EVM transaction debugger"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Confucian-e/intus"
+readme = "README.md"
+keywords = ["ethereum", "evm", "debugger", "trace", "cli"]
+categories = ["command-line-utilities", "development-tools"]
 
 [dependencies]
-alloy = { version = "2.9.0", default-features = false, features = ["std","dyn-abi","json-abi","serde"] }
+alloy = { version = "2.9.0", default-features = false, features = ["std", "dyn-abi", "json-abi", "serde"] }
 clap = { version = "4.6.10", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -1,190 +1,172 @@
-# Intus
+<h1 align="center">Intus</h1>
+<p align="center"><em>Veritas intus.</em></p>
+<p align="center"><strong>Trace an EVM revert from the transaction hash to the failing call.</strong><br>
+A read-only CLI built with Rust and Alloy, with JSON output for scripts and AI agents.</p>
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#try-it-offline">Offline demo</a> ·
+  <a href="#trace-a-transaction">Live trace</a> ·
+  <a href="#scripts-and-ai-agents">Agent API</a> ·
+  <a href="docs/reference.md">Reference</a>
+</p>
 
-Inspect EVM call trees and diagnose failed transactions with Rust and Alloy.
+Four calls failed in [this Ethereum swap](https://etherscan.io/tx/0xfd1d16f41af8fa623da2cd596b102b0a7d668fc19723b3e3fef3fe89b3d8fd20). Which one should you inspect first?
 
-## Quick start
+```text
+intus   ·   Ethereum
+✗ Reverted   ·   178,227 gas   ·   11 calls, 4 failed
+0xfd1d16…d8fd20
 
-Install from the repository with `cargo install --locked --path .` or use
-`cargo run --locked --` in place of `intus`. For a local example try
-`intus --file fixtures/revert.json`. For live transactions set INTUS_RPC_URL
-to an HTTP(S) endpoint with debug_traceTransaction and Geth callTracer support.
+Trace
+MetaSwap.swap()  ✗  CALL
+└─ Spender.swap()  ✗  CALL
+   └─ 0x7CDf68…26E313.0x92f5f037  ✗  DELEGATECALL
+      └─ AggregationRouterV5.unoswap()  ✗ candidate  CALL
+         ├─ WETH9.deposit()  CALL
+         ├─ WETH.transfer()  0.0574925 WETH  CALL
+         ├─ UniswapV2Pair.getReserves()  STATICCALL
+         └─ UniswapV2Pair.swap()  CALL
+            ├─ BOOM.transfer()  16,769,079.390599254 BOOM  CALL
+            ├─ BOOM.balanceOf()  STATICCALL
+            └─ WETH9.balanceOf()  STATICCALL
 
-```sh
-intus "$TX_HASH"
-intus "$TX_HASH" --chain ethereum --auto-abi --tokens
-intus "$TX_HASH" --summary --json
-intus --file fixtures/transfer.json --abi fixtures/transfer-abi.json -v
-intus check "$TX_HASH"
-intus schema
+Failure
+  Candidate 0.0.0.0 · matching revert bytes
+  0x1111111254EEB25477B68fb85Ed929f73A960582  unoswap(address,uint256,uint256,uint256[])
+  ReturnAmountIsNotEnough()
+  Swap output was below the minimum required amount.
 ```
 
-The legacy `intus trace` syntax still works. The default tree highlights the
-failure candidate. Add `-v` for decoded arguments and returns or `--summary`
-to omit the tree. Color is automatic on TTYs and disabled for pipes or NO_COLOR.
-COLUMNS controls clipping (default 100). JSON preserves unabridged data.
+**Start with `AggregationRouterV5.unoswap()`.** The router returned
+`0xf32bec2f`, which its verified ABI identifies as `ReturnAmountIsNotEnough()`.
+The same bytes propagated back through three callers. One adapter had no
+available ABI, so Intus kept its selector visible. The transfers show what
+the swap attempted. The revert rolled them back.
 
-## Configuration
+## Install
 
-Intus reads an optional JSON file from `--config PATH`, INTUS_CONFIG or
-`$XDG_CONFIG_HOME/intus/config.json` (default `~/.config/intus/config.json`),
-in that order. Files in the working directory are never auto-loaded.
-Use `config.example.json` as a starting point. Prefer environment variables for
-secrets. Command-line URLs may appear in shell history and process listings.
-
-```json
-{
-  "networks": {"ethereum": "https://your-mainnet-provider.example"},
-  "auto_abi": false,
-  "resolve_proxy": false,
-  "tokens": false,
-  "no_cache": false
-}
-```
-
-RPC priority is --rpc-url, INTUS_RPC_URL, a networks entry for --chain, then
-rpc_url in the config. Network keys use numeric IDs or lowercase names.
---chain verifies the connected chain before tracing. Unknown numeric chains
-are supported. Without --chain, an unavailable eth_chainId only adds a warning.
-For offline inputs use --chain-id to label the file. Configured online lookups
-do not activate for files without an explicit --auto-abi.
-
-For a single-command live workflow set rpc_url or INTUS_RPC_URL and, if
-sharing addresses is acceptable, enable auto_abi in the config. Use
---no-auto-abi, --no-resolve-proxy, --no-tokens or --no-cache to disable
-individual features. JSON input is limited to 32 MiB per file or RPC reply
-and subject to serde_json's nesting limit. Trace requests time out after
-30 seconds and auxiliary RPC requests after 6 seconds.
-
-## Locate a failure in Solidity
-
-Use the build-info from the deployed revision with the same compiler,
-optimizer, libraries and metadata settings. For Foundry, generate it with
-`forge build --build-info`. Choose the JSON file for the relevant compilation
-from `out/build-info/`. Intus expects one combined solc input/output document
-with source contents, source IDs, bytecode and source maps. A standalone
-contract ABI or split build-info file is insufficient.
+With a recent stable Rust toolchain, install the tagged release from GitHub.
 
 ```sh
-intus trace "$TX_HASH" --build-info "$BUILD_INFO" --summary --json
+cargo install --locked --git https://github.com/Confucian-e/intus.git --tag v0.1.0 intus
+intus --version
 ```
 
-This opt-in mode requests a second debug_traceTransaction with structLogs.
-For runtime code it uses the candidate frame's code address at the receipt
-block, including the delegate target for a failed DELEGATECALL. The provider
-must support historical eth_getCode. A same-block upgrade or redeployment
-can change block-end code. For CREATE and CREATE2 the input supplies initcode.
+Intus runs as a single executable. It never needs a wallet, a signing key,
+or a background service.
 
-Try the offline fixture from a local Anvil transaction. The fixture retains
-the relevant build output, call boundaries and terminal opcodes.
+## Try it offline
+
+From a checkout, run this example without an RPC endpoint or API key.
+You can skip the install step above if you use `cargo run`.
 
 ```sh
-cargo run --locked -- trace --file fixtures/source-map/trace.json \
+git clone https://github.com/Confucian-e/intus.git
+cd intus
+cargo run --locked -- --file fixtures/source-map/trace.json \
   --opcodes fixtures/source-map/opcodes.json \
   --runtime-code fixtures/source-map/code.json \
   --build-info fixtures/source-map/build-info.json
 ```
 
-The Vault frame fails at PC 140 in src/Example.sol, line 5, column 9.
-The Router propagates that error at PC 170. Supply logs from the same
-transaction and the candidate's runtime code as a JSON hex string or an
-eth_getCode response. Skip --runtime-code for creation frames.
+The included Anvil trace has two `REVERT` instructions. The outer router
+propagates the error at PC 170. Intus follows the matching bytes into
+`Vault.withdraw` and maps PC 140 to the Solidity expression that failed.
 
-Intus aligns call types, sibling positions and depth. It checks the code
-against the build, allowing compiler-declared library links and immutable
-ranges. It converts the PC to an instruction index before reading the
-[Solidity source map](https://docs.soliditylang.org/en/latest/internals/source_mappings.html).
-The location describes the terminal REVERT or INVALID in the failure
-candidate. Optimized builds can associate a broad span with an instruction.
-Generated code, missing logs, mismatches and ambiguous builds may leave
-the location absent. Inspect report.enrichment.warnings for details.
-Only embedded source text is used. No source path in a build is opened.
-
-## Decode a call
-
-Try the same synthetic WETH transfer offline and with a live ABI lookup.
-
-```sh
-cargo run --locked -- trace --file fixtures/transfer.json --abi fixtures/transfer-abi.json --json
-cargo run --locked -- trace --file fixtures/transfer.json --auto-abi --chain-id 1 --json
+```text
+Source
+  src/Example.sol:5:9  ·  REVERT at PC 140
+  3 │ contract Vault {
+  4 │     function withdraw(uint amount) external pure {
+  5 │         require(amount <= 10, "limit");
+    │         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  6 │     }
+  7 │ }
 ```
 
-Both paths should decode transfer(address,uint256), an amount of 42 raw
-units and a boolean true result when an ABI is available. This fixture
-illustrates encoding only. It does not represent a mined transaction.
+For your own project, use `forge build --build-info` with the deployed
+revision and compiler settings. Pass the matching combined build JSON with
+`--build-info`. Intus checks the bytecode before reporting a location.
+[How source mapping works](docs/reference.md#locate-a-failure-in-solidity)
 
-For a live transaction set INTUS_RPC_URL and run the following command.
+## Trace a transaction
+
+Set `INTUS_RPC_URL` to a trusted endpoint on the transaction's network.
+It must support `debug_traceTransaction` with Geth's `callTracer`. The
+example below needs historical Ethereum mainnet data.
 
 ```sh
-intus trace "$TX_HASH" --auto-abi --resolve-proxy --json
+TX_HASH=0xfd1d16f41af8fa623da2cd596b102b0a7d668fc19723b3e3fef3fe89b3d8fd20
+
+# Start with the call tree from your RPC.
+intus "$TX_HASH"
+
+# Reproduce the opening example with verified ABIs and token units.
+intus "$TX_HASH" --chain ethereum --auto-abi --tokens
 ```
 
-### Verified ABIs and names
+**Privacy.** `--auto-abi` shares chain ID and contract addresses with
+Sourcify. A configured `ETHERSCAN_API_KEY` enables Etherscan fallback.
+External ABI lookups are off by default. For private deployments, use
+`--no-auto-abi --abi ./Contract.json`. Keep endpoint secrets in the environment.
 
---auto-abi sends chain ID and contract addresses to the
-[Sourcify v2 API](https://docs.sourcify.dev/docs/api/). Intus checks the
-address, chain and verification status. A configured ETHERSCAN_API_KEY
-(or etherscan_api_key in the config) enables the
-[Etherscan V2 fallback](https://docs.etherscan.io/api-reference/endpoint/getsourcecode).
-Similar-match responses are rejected. A custom --sourcify-url disables
-Etherscan. Avoid public lookups for private networks.
+| What you want to inspect | Command |
+| --- | --- |
+| Failure candidate and reason | `intus "$TX_HASH" --summary` |
+| Decoded inputs and return values | `intus "$TX_HASH" --auto-abi -v` |
+| Proxy implementation at the receipt block | `intus "$TX_HASH" --resolve-proxy` |
+| Solidity source around a revert | `intus "$TX_HASH" --build-info "$BUILD_INFO"` |
+| A saved call tree from stdin | `intus --file - --json < trace.json` |
+| All trace flags | `intus trace --help` |
 
-At most 32 addresses are looked up with up to four concurrent requests.
-Custom servers and keyed fallback use sequential requests. New batches stop
-after 20 seconds or a rate limit. Individual request timeout is 6 seconds.
-Response limits are 2 MiB for Sourcify and 8 MiB for Etherscan. Missing
-metadata leaves raw selectors and warnings. Verified metadata may differ
-from code deployed at a historical block.
+Use [config.example.json](config.example.json) to set network defaults.
+The [reference](docs/reference.md) covers RPC precedence, local caching,
+ERC-20 quantities, proxy detection and lookup limits.
 
-### ERC-20 quantities
+## Reading the evidence
 
-For standard transfer or transferFrom calls with recognized insufficient
-allowance or balance errors, live mode queries symbol and decimals through
-the RPC at the receipt block. --tokens extends lookups to other transfer
-calls. DELEGATECALL preserves the storage address. These are selector and
-contract metadata hints, not proof that a transfer settled. A reverted
-transaction rolls back transfers. Inspect the token address as well as the
-untrusted symbol. Intus accepts string and bytes32 symbols up to 32 printable
-ASCII bytes. Missing metadata leaves raw integers. No floating point is used.
-Up to eight targets are queried, with no new target started after 12 seconds.
+- **Status comes from the root call.** A contract can catch a child revert
+  and still succeed. The failed count includes every failed frame.
+- **The candidate is a starting point.** Intus follows a failed child only
+  when it uniquely matches its parent's nonempty revert bytes. It stops
+  when several children match or the caller wraps the error.
+- **Metadata can be incomplete.** Check warnings and raw data if an ABI is
+  missing. Historical storage reflects the end of the block. A proxy could
+  have changed implementations later in the same block.
 
-### Local cache
+## Scripts and AI agents
 
-Successful ABI, name and token lookups expire after 24 hours in
-`$XDG_CACHE_HOME/intus` (default `~/.cache/intus`, override with cache_dir).
-Keys separate networks and providers, and token keys include the historical
-block. The files include contract addresses. Treat the cache as private and
-use --no-cache to bypass reads and writes. Expired entries are replaced on
-a subsequent successful lookup. No daemon, database or signing key is needed.
+`--json` emits one versioned document on stdout. Use `--summary` to omit
+the frame list. This example runs from the repository root with `jq`.
 
-### Proxy evidence
+```sh
+intus --file fixtures/revert.json --json --summary |
+  jq '.report | {status, path: .diagnosis.candidate_path,
+    error: .diagnosis.frame.decoded.signature, reason: .diagnosis.frame.decoded.reason}'
+```
 
-Intus automatically detects a single DELEGATECALL that forwards the input
-and returns matching output and status. This is a per-call inference, and
-library calls can look similar. Multiple delegates are left unresolved.
+```json
+{
+  "status": "reverted",
+  "path": "0.1",
+  "error": "Panic(uint256)",
+  "reason": "arithmetic overflow or underflow"
+}
+```
 
-For live traces, `--resolve-proxy` also checks CALL and STATICCALL targets
-without delegate children at the receipt block. It recognizes the canonical
-45-byte [ERC-1167 clone](https://eips.ethereum.org/EIPS/eip-1167), the
-[ERC-1967 implementation and beacon slots](https://eips.ethereum.org/EIPS/eip-1967)
-and beacon implementation(). The RPC provider must support historical code,
-storage and calls. Up to eight distinct targets are inspected, with no new
-target started after 20 seconds. Block-end state can reflect later upgrades
-in the same block. Intus never substitutes latest state.
+**A reverted transaction can exit with code 0.** That means analysis
+completed. Read `report.status` for the transaction outcome. For a nonzero
+exit, inspect `code`, `message` and `retryable` in the error document.
 
-## Interpreting results
+| Exit | Meaning |
+| --- | --- |
+| 0 | Analysis or validation completed |
+| 2 | Invalid arguments, configuration or input |
+| 3 | Transport failure or provider limit |
+| 4 | RPC rejection, missing trace or invalid response |
 
-- The root frame determines transaction status. A successful parent can handle
-  a failed child. The failed count includes every failed frame, including the root.
-- Starting at a failed root, follow a child only when exactly one failed child
-  returns identical nonempty bytes. Stop at a leaf, a mismatch or ambiguity.
-  Contracts may fabricate or wrap errors. A candidate is a hypothesis.
-- Built-in decoders cover Error(string), Panic(uint256), ERC20InsufficientBalance
-  and ERC20InsufficientAllowance. Raw amounts are preserved alongside any formatted values.
-- Supply trusted ABI arrays or compiler artifacts with an abi field. Local ABIs apply
-  across the tree. Function names are selector hints. Error arguments must
-  round-trip to the original encoding. Unknown or ambiguous data stays raw.
-
-See [Agent integration](AGENTS.md) for the machine interface and exit codes.
+Run `intus schema` for the JSON Schema. See [AGENTS.md](AGENTS.md) for
+evidence fields, precision, retry handling and untrusted trace data.
 
 ## Development
 
@@ -192,16 +174,18 @@ See [Agent integration](AGENTS.md) for the machine interface and exit codes.
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
+cargo build --release --locked
 ```
 
-The HTTP integration test uses an ephemeral loopback port. No provider account is required.
+The default suite uses local fixtures and loopback HTTP servers. With
+`INTUS_RPC_URL` set to a historical Ethereum RPC, run the optional
+[mainnet smoke test](tests/mainnet.rs) with
+`cargo test --locked --test mainnet -- --ignored`.
 
-Set INTUS_RPC_URL to an Ethereum mainnet RPC with historical callTracer
-support to run the optional live smoke test.
+When reporting an issue, include the Intus version, the command with secrets
+removed, and a minimal trace or public transaction hash if safe to share.
 
-```sh
-cargo test --locked --test mainnet -- --ignored
-```
+## License
 
-The test covers a [reverted MetaSwap call](https://etherscan.io/tx/0xfd1d16f41af8fa623da2cd596b102b0a7d668fc19723b3e3fef3fe89b3d8fd20)
-and a [successful swap](https://etherscan.io/tx/0xef70fc0edc2fcab2d6a4e5e0b4b5d95e3da705ac8b0c39a9f950d15b7fb843f0).
+Dual-licensed under [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE),
+at your option.
