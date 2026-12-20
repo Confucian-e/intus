@@ -1,0 +1,10 @@
+{
+  "rpc_url": "http://127.0.0.1:8545",
+  "networks": {
+    "ethereum": "https://your-mainnet-provider.example"
+  },
+  "auto_abi": false,
+  "resolve_proxy": false,
+  "tokens": false,
+  "no_cache": false
+}

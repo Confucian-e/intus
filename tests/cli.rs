@@ -163,6 +163,7 @@ fn rpc_roundtrip() {
         let hash = format!("0x{}", "aa".repeat(32));
         let server = std::thread::spawn(move || {
             let (mut socket, _) = listener.accept().unwrap();
+            socket.set_nonblocking(false).unwrap();
             socket
                 .set_read_timeout(Some(Duration::from_secs(5)))
                 .unwrap();
@@ -301,6 +302,7 @@ fn mock(responses: Vec<(&'static str, Value)>) -> (String, std::thread::JoinHand
                 assert!(std::time::Instant::now() < deadline, "missing {method}");
                 std::thread::sleep(Duration::from_millis(5));
             };
+            socket.set_nonblocking(false).unwrap();
             socket
                 .set_read_timeout(Some(Duration::from_secs(5)))
                 .unwrap();
@@ -426,6 +428,7 @@ fn historical_proxy_variants() {
             ("eth_getTransactionReceipt", json!({"blockNumber":"0x123"})),
         ];
         responses.extend(requests);
+        responses.push(("eth_chainId", json!("0x1")));
         let (url, server) = mock(responses);
         let hash = format!("0x{}", "aa".repeat(32));
         let v = cli(
@@ -434,10 +437,10 @@ fn historical_proxy_variants() {
             0,
         );
         let requests = server.join().unwrap();
-        for params in &requests[2..] {
+        for params in &requests[2..requests.len() - 1] {
             assert_eq!(params.as_array().unwrap().last().unwrap(), "0x123")
         }
-        if requests.len() > 3 {
+        if requests.len() > 4 {
             assert_eq!(
                 requests[3][1],
                 "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc"
@@ -717,4 +720,60 @@ fn terminal_context_and_tree_are_plain_when_piped() {
             && text.contains("│         ^^^")
     );
     assert!(!text.contains('\x1b'));
+}
+
+#[test]
+fn config_endpoint_and_override() {
+    let hash = format!("0x{}", "55".repeat(32));
+    let dir = std::env::current_dir().unwrap().join("target");
+    let file = dir.join(format!("intus-config-{}.json", std::process::id()));
+    for override_url in [false, true] {
+        let (url, server) = mock(vec![
+            ("eth_chainId", json!("0xa")),
+            ("debug_traceTransaction", transfer()),
+        ]);
+        let default = "http://127.0.0.1:1/secret";
+        let selected = if override_url { default } else { url.as_str() };
+        let config = json!({"rpc_url":default,"networks":{"optimism":selected},"auto_abi":true,"etherscan_api_key":"private-test-token"});
+        std::fs::write(&file, config.to_string()).unwrap();
+        let mut args = vec![
+            hash.as_str(),
+            "--chain",
+            "optimism",
+            "--config",
+            file.to_str().unwrap(),
+            "--no-auto-abi",
+        ];
+        if override_url {
+            args.extend(["--rpc-url", &url])
+        }
+        let v = cli(&args, "", 0);
+        server.join().unwrap();
+        assert_eq!(v["report"]["enrichment"]["network"], "Optimism");
+        assert!(!v.to_string().contains("private-test-token"));
+    }
+    std::fs::remove_file(file).unwrap();
+}
+
+#[test]
+fn nonstandard_token_falls_back_to_raw() {
+    let mut f = transfer();
+    f["error"] = json!("execution reverted");
+    f["output"] = json!(format!("0xe450d38c{:064x}{:064x}{:064x}", 9, 3, 15));
+    let (url, s) = mock(vec![
+        ("debug_traceTransaction", f),
+        ("eth_chainId", json!("0x1")),
+        ("eth_getTransactionReceipt", json!({"blockNumber":"0xff"})),
+        ("eth_call", json!("0x")),
+    ]);
+    let h = format!("0x{}", "dd".repeat(32));
+    let v = cli(&[&h, "--rpc-url", &url], "", 0);
+    s.join().unwrap();
+    let r = &v["report"];
+    assert!(r["diagnosis"]["amounts"]["formatted"].is_null());
+    assert_eq!(r["diagnosis"]["amounts"]["shortfall"], "12");
+    assert_eq!(
+        r["enrichment"]["warnings"][0]["code"],
+        "token_metadata_unavailable"
+    );
 }

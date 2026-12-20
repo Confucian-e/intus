@@ -132,7 +132,7 @@ pub fn prepare(
         .build()
         .into();
     let mut seen = HashSet::new();
-    let targets: Vec<_> = frame
+    let mut targets: Vec<_> = frame
         .targets()
         .into_iter()
         .filter(|a| seen.insert(*a))
@@ -166,7 +166,8 @@ pub fn prepare(
     if targets.len() > 32 {
         meta.warn("abi_budget_exhausted", None)
     }
-    for batch in targets.iter().take(32).collect::<Vec<_>>().chunks(width) {
+    targets.truncate(32);
+    for batch in targets.chunks(width) {
         if start.elapsed() > Duration::from_secs(20) {
             meta.warn("abi_budget_exhausted", None);
             break;
@@ -174,7 +175,7 @@ pub fn prepare(
         let results = std::thread::scope(|scope| {
             let handles: Vec<_> = batch
                 .iter()
-                .map(|&&a| scope.spawn(move || lookup(a)))
+                .map(|&a| scope.spawn(move || lookup(a)))
                 .collect();
             handles
                 .into_iter()
@@ -182,7 +183,7 @@ pub fn prepare(
                 .collect::<Vec<_>>()
         });
         let mut stop = false;
-        for (&&address, result) in batch.iter().zip(results) {
+        for (&address, result) in batch.iter().zip(results) {
             match result {
                 Ok((c, cached, write_failed)) => {
                     if write_failed {

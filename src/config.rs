@@ -71,6 +71,13 @@ impl Config {
                     .filter(|p| p.is_file())
             });
         let mut c = if let Some(path) = path {
+            if path.as_os_str() == "-" {
+                return Err(fail(
+                    "invalid_config",
+                    "Provide a trusted configuration file path.",
+                    2,
+                ));
+            }
             serde_json::from_value::<Self>(source::local(path)?)
                 .map_err(|_| fail("invalid_config", "Expected an Intus JSON configuration.", 2))?
         } else {

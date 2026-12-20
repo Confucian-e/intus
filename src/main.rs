@@ -151,6 +151,13 @@ fn run(command: Command) -> Result<Outcome> {
                 options.auto_abi |= cfg.auto_abi && !no_auto_abi;
                 options.resolve_proxy |= cfg.resolve_proxy && !no_resolve_proxy;
             }
+            if tx_hash.is_some() && rpc_url.is_none() {
+                return Err(fail(
+                    "invalid_endpoint",
+                    "Set INTUS_RPC_URL or configure an HTTP(S) endpoint.",
+                    2,
+                ));
+            }
             let expected = if let Some(id) = chain {
                 let actual = enrich::chain_id(&rpc_url).ok_or(fail(
                     "chain_id_unavailable",

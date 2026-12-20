@@ -71,3 +71,22 @@ compiler_references (linked libraries or immutables masked). Initcode matching
 excludes appended constructor arguments. No location means no source claim.
 Check report.enrichment.warnings for opcode_path_mismatch, bytecode_mismatch,
 missing_runtime_code, generated_or_unknown_source and other lookup failures.
+
+## Network and amount fields (additive schema v1)
+
+Use `intus HASH --chain ethereum --summary --json` for a compact diagnosis.
+The trace subcommand remains valid. Use --no-auto-abi to override an
+opt-in user configuration. ETHERSCAN_API_KEY enables fallback on the public
+ABI path. --no-cache skips disk metadata. --no-tokens disables historical
+token calls. --no-resolve-proxy disables proxy state reads. File mode stays
+offline unless explicitly passed --auto-abi. Always use a trusted config.
+
+Read report.gas_used, enrichment.network and enrichment.contracts. Contract
+entries carry provider, address, optional name and cached. Treat the name as
+a hint. When present, frame.token gives address, symbol and decimals.
+transfer_amount has raw and formatted decimal strings for attempted amounts.
+A transfer in a reverted transaction did not settle. diagnosis.amounts
+contains role, account, available, required and shortfall in raw units.
+Use its formatted object only when present. A null shortfall indicates
+inconsistent error arguments. No metadata means no inferred token units.
+Use --json for exact values even when terminal output is shortened.

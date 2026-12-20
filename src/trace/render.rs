@@ -13,6 +13,10 @@ fn safe(s: &str) -> String {
         })
         .collect()
 }
+fn thousands(decimal: &str) -> String {
+    let (integer, rest) = decimal.split_at(decimal.find('.').unwrap_or(decimal.len()));
+    format!("{}{rest}", group(integer))
+}
 fn compact(s: &str) -> String {
     if s.starts_with("0x") && s.len() > 18 && s.is_ascii() {
         format!("{}…{}", &s[..8], &s[s.len() - 6..])
@@ -147,7 +151,7 @@ impl Report {
                     name
                 };
                 let amount = match (&row.transfer_amount, &row.token) {
-                    (Some(a), Some(t)) => format!("  {} {}", a.formatted, t.symbol),
+                    (Some(a), Some(t)) => format!("  {} {}", thousands(&a.formatted), t.symbol),
                     _ => String::new(),
                 };
                 let error = if mark {

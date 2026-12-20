@@ -1,7 +1,7 @@
 use crate::{Result, fail, trace::Frame};
 use alloy::primitives::TxHash;
 use serde_json::{Value, json};
-use std::{io::Read, path::PathBuf, time::Duration};
+use std::{io::Read, path::PathBuf, sync::LazyLock, time::Duration};
 
 const LIMIT: u64 = 32 * 1024 * 1024;
 
@@ -40,13 +40,22 @@ pub fn request(url: Option<String>, method: &str, params: Value) -> Result<Value
             "Set INTUS_RPC_URL to an HTTP(S) endpoint.",
             2,
         ))?;
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(30)))
-        .max_redirects(0)
-        .build()
-        .into();
-    let mut response = agent
+    static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
+        ureq::Agent::config_builder()
+            .max_redirects(0)
+            .build()
+            .into()
+    });
+    let timeout = if method == "debug_traceTransaction" {
+        30
+    } else {
+        6
+    };
+    let mut response = AGENT
         .post(&url)
+        .config()
+        .timeout_global(Some(Duration::from_secs(timeout)))
+        .build()
         .send_json(json!({
             "jsonrpc":"2.0","id":1,"method":method,
             "params":params
