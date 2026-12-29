@@ -1,0 +1,22 @@
+{
+  "from": "0x915e9b5d7c5330ab57c056db1262c65b95a6e37a",
+  "gas": "0xea60",
+  "gasUsed": "0xe87d",
+  "to": "0xda5e1988097297dcdc1f90d4dfe7909e847cbef6",
+  "input": "0x095ea7b3000000000000000000000000f99880d727ff61fd3c566142eb686544fd3752690000000000000000000000000000000000000000000000028b422abf4cf87bb1",
+  "error": "execution reverted",
+  "calls": [
+    {
+      "from": "0xda5e1988097297dcdc1f90d4dfe7909e847cbef6",
+      "gas": "0x8084",
+      "gasUsed": "0x8084",
+      "to": "0xef48944abefff3f668f5324c050cd406618b771d",
+      "input": "0x095ea7b3000000000000000000000000f99880d727ff61fd3c566142eb686544fd3752690000000000000000000000000000000000000000000000028b422abf4cf87bb1",
+      "error": "out of gas",
+      "value": "0x0",
+      "type": "DELEGATECALL"
+    }
+  ],
+  "value": "0x0",
+  "type": "CALL"
+}

@@ -777,3 +777,226 @@ fn nonstandard_token_falls_back_to_raw() {
         "token_metadata_unavailable"
     );
 }
+
+fn encode_error(signature: &str, args: &[alloy::dyn_abi::DynSolValue]) -> String {
+    use alloy::{dyn_abi::JsonAbiExt, json_abi::Error, primitives::hex};
+    hex::encode_prefixed(
+        Error::parse(signature)
+            .unwrap()
+            .abi_encode_input(args)
+            .unwrap(),
+    )
+}
+
+fn execution_failed(inner: &str) -> String {
+    use alloy::{
+        dyn_abi::DynSolValue as D,
+        primitives::{U256, hex},
+    };
+    encode_error(
+        "ExecutionFailed(uint256,bytes)",
+        &[
+            D::Uint(U256::MAX, 256),
+            D::Bytes(hex::decode(inner).unwrap()),
+        ],
+    )
+}
+
+#[test]
+fn wrapped_allowance_preserves_command_and_evidence_through_a_proxy() {
+    let mut f = forwarded();
+    let inner = format!("0xfb8f41b2{:064x}{:064x}{:064x}", 1, 100, 500);
+    for path in ["", "/calls/0"] {
+        let frame = f.pointer_mut(path).unwrap();
+        frame["error"] = json!("execution reverted");
+        frame["output"] = json!(inner);
+    }
+    let mut root = sample();
+    root["calls"][1] = f;
+    root["output"] = json!(execution_failed(&inner));
+    let report = trace(root.clone());
+    let d = &report["diagnosis"];
+    assert_eq!(d["evidence"], "wrapped_revert_data");
+    assert_eq!(d["candidate_path"], "0.1.0");
+    assert_eq!(
+        d["path"][0]["link"],
+        json!({
+            "kind":"wrapped_revert_data","signature":"ExecutionFailed(uint256,bytes)",
+            "argument_index":1,"command_index":alloy::primitives::U256::MAX.to_string()
+        })
+    );
+    assert_eq!(d["path"][1]["link"]["kind"], "matching_revert_data");
+    assert!(d["path"][2]["link"].is_null());
+    assert_eq!(d["amounts"]["shortfall"], "400");
+    assert_eq!(d["explanation"]["code"], "erc20.insufficient_allowance");
+    assert_eq!(report["frames"][1]["failure_role"], "uncertain");
+    assert_eq!(report["frames"][2]["failure_role"], "propagated");
+    assert_eq!(report["frames"][3]["failure_role"], "candidate");
+    let brief = cli(&["--file", "-", "--summary"], &root.to_string(), 0);
+    assert_eq!(brief["report"]["diagnosis"], *d);
+}
+
+#[test]
+fn wrapped_error_validates_target_selector_and_reason_not_details() {
+    use alloy::{dyn_abi::DynSolValue as D, primitives::hex};
+    let mut root = sample();
+    let child = &mut root["calls"][1];
+    child["input"] = json!("0x01020304");
+    let inner = hex::decode(child["output"].as_str().unwrap()).unwrap();
+    root["output"] = json!(encode_error(
+        "WrappedError(address,bytes4,bytes,bytes)",
+        &[
+            D::Address(child["to"].as_str().unwrap().parse().unwrap()),
+            D::FixedBytes(
+                alloy::primitives::B256::right_padding_from(&[1, 2, 3, 4]),
+                4
+            ),
+            D::Bytes(inner),
+            D::Bytes(hex!("deadbeef").to_vec()),
+        ]
+    ));
+    let d = trace(root.clone())["diagnosis"].take();
+    assert_eq!(d["candidate_path"], "0.1");
+    assert_eq!(d["path"][0]["link"]["argument_index"], 2);
+    for (key, value) in [
+        ("input", "0x11111111"),
+        ("to", "0x1111111111111111111111111111111111111111"),
+    ] {
+        let mut invalid = root.clone();
+        invalid["calls"][1][key] = json!(value);
+        assert_eq!(
+            trace(invalid)["diagnosis"]["evidence"],
+            "unmatched_child_failure"
+        );
+    }
+}
+
+#[test]
+fn wrappers_stop_on_competing_missing_malformed_or_successful_matches() {
+    let mut f = sample();
+    let inner = f["output"].as_str().unwrap().to_owned();
+    let outer = execution_failed(&inner);
+    f["output"] = json!(outer);
+    for competing in [&inner, &outer] {
+        f["calls"][0]["output"] = json!(competing);
+        let d = trace(f.clone())["diagnosis"].take();
+        assert_eq!(d["evidence"], "ambiguous_children");
+        assert_eq!(d["candidate_path"], "0");
+    }
+    f["calls"][0]["output"] = json!("0xdeadbeef");
+    f["calls"][1]["error"] = Value::Null;
+    assert_eq!(
+        trace(f.clone())["diagnosis"]["evidence"],
+        "unmatched_child_failure"
+    );
+    f["calls"][1]["error"] = json!("execution reverted");
+    for data in [
+        format!("{outer}00"),
+        execution_failed("0x"),
+        execution_failed("0x11223344"),
+        outer.replacen("2c4029e9", "dead0000", 1),
+    ] {
+        f["output"] = json!(data);
+        assert_eq!(
+            trace(f.clone())["diagnosis"]["evidence"],
+            "unmatched_child_failure"
+        );
+    }
+}
+
+#[test]
+fn handled_subtree_and_ambiguous_stop_below_wrapped_path() {
+    let mut f = sample();
+    let mut branch = sample();
+    branch["calls"][0] = branch["calls"][1].clone();
+    f["output"] = json!(execution_failed(branch["output"].as_str().unwrap()));
+    f["calls"][1] = branch;
+    f["calls"][0] = sample();
+    f["calls"][0]["error"] = Value::Null;
+    let r = trace(f);
+    let d = &r["diagnosis"];
+    assert_eq!(d["candidate_path"], "0.1");
+    assert_eq!(d["evidence"], "ambiguous_children");
+    assert_eq!(d["path"][0]["link"]["kind"], "wrapped_revert_data");
+    assert_eq!(r["frames"][2]["failure_role"], "handled");
+    assert_eq!(r["frames"][3]["failure_role"], "handled");
+    assert_eq!(r["frames"][5]["failure_role"], "uncertain");
+}
+
+#[test]
+fn nft_access_and_swap_diagnostics_keep_arguments_exact() {
+    use alloy::primitives::{U256, hex, keccak256};
+    let mut f = sample();
+    f["calls"] = json!([]);
+    for (sig, words, code) in [
+        (
+            "ERC721IncorrectOwner(address,uint256,address)",
+            vec![1, 42, 2],
+            "erc721.incorrect_owner",
+        ),
+        (
+            "ERC1155InsufficientBalance(address,uint256,uint256,uint256)",
+            vec![1, 23, 43, 90],
+            "erc1155.insufficient_balance",
+        ),
+        (
+            "AccessControlUnauthorizedAccount(address,bytes32)",
+            vec![2, 7],
+            "access.missing_role",
+        ),
+        ("EnforcedPause()", vec![], "pausable.paused"),
+        ("V3TooLittleReceived()", vec![], "swap.minimum_output"),
+        (
+            "ReturnAmountIsNotEnough(uint256,uint256)",
+            vec![15, 10],
+            "swap.minimum_output",
+        ),
+    ] {
+        let mut data = hex::encode_prefixed(&keccak256(sig)[..4]);
+        for word in words {
+            data.push_str(&format!("{word:064x}"))
+        }
+        f["output"] = json!(data);
+        let d = trace(f.clone())["diagnosis"].take();
+        assert_eq!(d["explanation"]["code"], code);
+        assert!(d["explanation"]["suggestion"].as_str().unwrap().len() > 10);
+        assert_eq!(d["frame"]["decoded"]["signature"], sig);
+        if code.starts_with("erc1155") {
+            assert_eq!(d["amounts"]["shortfall"], "20");
+            assert_eq!(d["amounts"]["token_id"], "90");
+            assert!(d["amounts"]["formatted"].is_null());
+        }
+        if sig == "V3TooLittleReceived()" {
+            assert!(d.get("swap_output").is_none())
+        }
+        if sig.starts_with("ReturnAmount") {
+            assert_eq!(d["swap_output"]["minimum"], "10");
+            assert!(d["swap_output"]["shortfall"].is_null())
+        }
+    }
+    f["output"] = json!(format!("0x064a4ec6{:064x}{:064x}", 0, U256::MAX));
+    assert_eq!(
+        trace(f)["diagnosis"]["swap_output"]["shortfall"],
+        U256::MAX.to_string()
+    );
+}
+
+#[test]
+fn compact_terminal_shows_only_failure_path_and_next_check() {
+    let out=Command::new(env!("CARGO_BIN_EXE_intus"))
+        .args(["--file","benchmarks/mainnet/0xa65e7809b6753ddda29076fd0571d89dcfdcc09b4f284fbc0b7894811a91e999.json","--summary"])
+        .env_remove("INTUS_CONFIG").env("XDG_CONFIG_HOME","target/empty-config")
+        .env("COLUMNS","100").output().unwrap();
+    assert!(out.status.success());
+    let s = String::from_utf8(out.stdout).unwrap();
+    for part in [
+        "Failure path",
+        "Candidate 0.0",
+        "ExecutionFailed command 0",
+        "InvalidNonce()",
+        "Next check",
+    ] {
+        assert!(s.contains(part), "{s}");
+    }
+    assert!(!s.contains("\nTrace\n"));
+}

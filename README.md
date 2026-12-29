@@ -21,9 +21,9 @@ intus   ·   Ethereum
 0xfd1d16…d8fd20
 
 Trace
-MetaSwap.swap()  ✗  CALL
-└─ Spender.swap()  ✗  CALL
-   └─ 0x7CDf68…26E313.0x92f5f037  ✗  DELEGATECALL
+MetaSwap.swap()  ✗ propagated  CALL
+└─ Spender.swap()  ✗ propagated  CALL
+   └─ 0x7CDf68…26E313.0x92f5f037  ✗ propagated  DELEGATECALL
       └─ AggregationRouterV5.unoswap()  ✗ candidate  CALL
          ├─ WETH9.deposit()  CALL
          ├─ WETH.transfer()  0.0574925 WETH  CALL
@@ -38,6 +38,9 @@ Failure
   0x1111111254EEB25477B68fb85Ed929f73A960582  unoswap(address,uint256,uint256,uint256[])
   ReturnAmountIsNotEnough()
   Swap output was below the minimum required amount.
+
+Next check
+  Compare the quoted minimum with the route's output at execution time.
 ```
 
 **Start with `AggregationRouterV5.unoswap()`.** The router returned
@@ -51,7 +54,7 @@ the swap attempted. The revert rolled them back.
 With a recent stable Rust toolchain, install the tagged release from GitHub.
 
 ```sh
-cargo install --locked --git https://github.com/Confucian-e/intus.git --tag v0.1.0 intus
+cargo install --locked --git https://github.com/Confucian-e/intus.git --tag v0.2.0 intus
 intus --version
 ```
 
@@ -60,12 +63,38 @@ or a background service.
 
 ## Try it offline
 
-From a checkout, run this example without an RPC endpoint or API key.
-You can skip the install step above if you use `cargo run`.
+Start with a [real router failure](https://etherscan.io/tx/0x8f7aa4b13d2a202af3815c7bca37e925e5eaffd2645583225d5c6352211a88e7).
+Run the saved trace without an RPC endpoint or API key.
 
 ```sh
-git clone https://github.com/Confucian-e/intus.git
+git clone --branch v0.2.0 https://github.com/Confucian-e/intus.git
 cd intus
+cargo run --locked -- --summary --file benchmarks/mainnet/0x8f7aa4b13d2a202af3815c7bca37e925e5eaffd2645583225d5c6352211a88e7.json
+```
+
+```text
+Failure
+  Candidate 0.0 · wrapped revert bytes
+  0x000000000022D473030F116dDEE9F6B43aC78BA3  CALL
+  SignatureExpired(uint256)
+  Signature expired at timestamp 1783553332.
+
+Failure path
+  0  CALL  0x66a989…dBA8Af.0x3593564c  · ExecutionFailed command 0
+  0.0  CALL  0x000000…C78BA3.0x2b67b570  · candidate
+
+Next check
+  Compare the signed deadline with the block timestamp.
+```
+
+The router wrapped the child's error in `ExecutionFailed(uint256,bytes)`.
+Intus matched the inner bytes to one failed call. The full view includes
+the rest of the tree. See [50 saved mainnet cases](benchmarks/README.md)
+for more examples.
+
+For a local contract with matching compiler output, try source mapping.
+
+```sh
 cargo run --locked -- --file fixtures/source-map/trace.json \
   --opcodes fixtures/source-map/opcodes.json \
   --runtime-code fixtures/source-map/code.json \
@@ -115,7 +144,7 @@ External ABI lookups are off by default. For private deployments, use
 
 | What you want to inspect | Command |
 | --- | --- |
-| Failure candidate and reason | `intus "$TX_HASH" --summary` |
+| Failure path, reason and next check | `intus "$TX_HASH" --summary` |
 | Decoded inputs and return values | `intus "$TX_HASH" --auto-abi -v` |
 | Proxy implementation at the receipt block | `intus "$TX_HASH" --resolve-proxy` |
 | Solidity source around a revert | `intus "$TX_HASH" --build-info "$BUILD_INFO"` |
@@ -131,8 +160,9 @@ ERC-20 quantities, proxy detection and lookup limits.
 - **Status comes from the root call.** A contract can catch a child revert
   and still succeed. The failed count includes every failed frame.
 - **The candidate is a starting point.** Intus follows a failed child only
-  when it uniquely matches its parent's nonempty revert bytes. It stops
-  when several children match or the caller wraps the error.
+  when exactly one child matches the parent's nonempty revert bytes or
+  a recognized wrapper's inner error. Ambiguous or unrecognized propagation
+  stops the search. Inspect the [path evidence](docs/reference.md#interpreting-results).
 - **Metadata can be incomplete.** Check warnings and raw data if an ABI is
   missing. Historical storage reflects the end of the block. A proxy could
   have changed implementations later in the same block.

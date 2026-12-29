@@ -1,0 +1,22 @@
+{
+  "from": "0x1cfb1943842cd7e672d7630291b561568602badb",
+  "gas": "0xdd01",
+  "gasUsed": "0xdb6d",
+  "to": "0x3ad80458d58fb3a779ba0779f83203a4cf4a49d8",
+  "input": "0x2be11ae2",
+  "error": "execution reverted",
+  "calls": [
+    {
+      "from": "0x3ad80458d58fb3a779ba0779f83203a4cf4a49d8",
+      "gas": "0x6d32",
+      "gasUsed": "0x6d32",
+      "to": "0xeecf7574c1dc9bbcfd365ce7d6ac9ca7d05ba17c",
+      "input": "0x2be11ae2",
+      "error": "out of gas: not enough gas for reentrancy sentry",
+      "value": "0x0",
+      "type": "DELEGATECALL"
+    }
+  ],
+  "value": "0x0",
+  "type": "CALL"
+}

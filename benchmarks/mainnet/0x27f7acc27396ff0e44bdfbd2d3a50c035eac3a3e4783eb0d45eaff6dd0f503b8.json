@@ -1,0 +1,189 @@
+{
+  "from": "0xe91ef43a42e830a8ddfc7d0e2919f7938af94629",
+  "gas": "0x543d9",
+  "gasUsed": "0x345b7",
+  "to": "0x2e1dee213ba8d7af0934c49a23187babeaca8764",
+  "input": "0x9871efa4000000000000000000000000b9ef87fa13fe519ca55f463c18882d49f6efd073000000000000000000000000000000000000000000000000064957b12e4d3f39000000000000000000000000000000000000000000000000001c0043f3d1e6eb0000000000000000000000000000000000000000000000000000000000000080000000000000000000000000000000000000000000000000000000000000000170000000000000003b6d0340c54e6249fa62bda7ecfa153ea8f102cbce63201e",
+  "output": "0x08c379a0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000164d696e2072657475726e206e6f742072656163686564",
+  "error": "execution reverted",
+  "revertReason": "Min return not reached",
+  "calls": [
+    {
+      "from": "0x2e1dee213ba8d7af0934c49a23187babeaca8764",
+      "gas": "0x4c642",
+      "gasUsed": "0x94d",
+      "to": "0xc54e6249fa62bda7ecfa153ea8f102cbce63201e",
+      "input": "0x0dfe1681",
+      "output": "0x000000000000000000000000b9ef87fa13fe519ca55f463c18882d49f6efd073",
+      "type": "STATICCALL"
+    },
+    {
+      "from": "0x2e1dee213ba8d7af0934c49a23187babeaca8764",
+      "gas": "0x4ba4a",
+      "gasUsed": "0x935",
+      "to": "0xc54e6249fa62bda7ecfa153ea8f102cbce63201e",
+      "input": "0xd21220a7",
+      "output": "0x000000000000000000000000c02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+      "type": "STATICCALL"
+    },
+    {
+      "from": "0x2e1dee213ba8d7af0934c49a23187babeaca8764",
+      "gas": "0x49fae",
+      "gasUsed": "0xeda7",
+      "to": "0x70cbb871e8f30fc8ce23609e9e0ea87b6b222f58",
+      "input": "0x0a5ea466000000000000000000000000b9ef87fa13fe519ca55f463c18882d49f6efd073000000000000000000000000e91ef43a42e830a8ddfc7d0e2919f7938af94629000000000000000000000000c54e6249fa62bda7ecfa153ea8f102cbce63201e000000000000000000000000000000000000000000000000064957b12e4d3f39",
+      "calls": [
+        {
+          "from": "0x70cbb871e8f30fc8ce23609e9e0ea87b6b222f58",
+          "gas": "0x46f7d",
+          "gasUsed": "0xcf4c",
+          "to": "0x40aa958dd87fc8305b97f2ba922cddca374bcd7f",
+          "input": "0x0a5ea466000000000000000000000000b9ef87fa13fe519ca55f463c18882d49f6efd073000000000000000000000000e91ef43a42e830a8ddfc7d0e2919f7938af94629000000000000000000000000c54e6249fa62bda7ecfa153ea8f102cbce63201e000000000000000000000000000000000000000000000000064957b12e4d3f39",
+          "calls": [
+            {
+              "from": "0x40aa958dd87fc8305b97f2ba922cddca374bcd7f",
+              "gas": "0x445a1",
+              "gasUsed": "0xb55a",
+              "to": "0xb9ef87fa13fe519ca55f463c18882d49f6efd073",
+              "input": "0x23b872dd000000000000000000000000e91ef43a42e830a8ddfc7d0e2919f7938af94629000000000000000000000000c54e6249fa62bda7ecfa153ea8f102cbce63201e000000000000000000000000000000000000000000000000064957b12e4d3f39",
+              "output": "0x0000000000000000000000000000000000000000000000000000000000000001",
+              "value": "0x0",
+              "type": "CALL"
+            }
+          ],
+          "value": "0x0",
+          "type": "CALL"
+        }
+      ],
+      "value": "0x0",
+      "type": "CALL"
+    },
+    {
+      "from": "0x2e1dee213ba8d7af0934c49a23187babeaca8764",
+      "gas": "0x3b44c",
+      "gasUsed": "0x9c8",
+      "to": "0xc54e6249fa62bda7ecfa153ea8f102cbce63201e",
+      "input": "0x0902f1ac",
+      "output": "0x000000000000000000000000000000000000000000000008e6c74c7c5448029400000000000000000000000000000000000000000000000021cfb2b42e0ae6240000000000000000000000000000000000000000000000000000000068969a23",
+      "type": "STATICCALL"
+    },
+    {
+      "from": "0x2e1dee213ba8d7af0934c49a23187babeaca8764",
+      "gas": "0x3a9c6",
+      "gasUsed": "0x17d",
+      "to": "0xc54e6249fa62bda7ecfa153ea8f102cbce63201e",
+      "input": "0x0dfe1681",
+      "output": "0x000000000000000000000000b9ef87fa13fe519ca55f463c18882d49f6efd073",
+      "type": "STATICCALL"
+    },
+    {
+      "from": "0x2e1dee213ba8d7af0934c49a23187babeaca8764",
+      "gas": "0x3a7b4",
+      "gasUsed": "0x26a",
+      "to": "0xb9ef87fa13fe519ca55f463c18882d49f6efd073",
+      "input": "0x70a08231000000000000000000000000c54e6249fa62bda7ecfa153ea8f102cbce63201e",
+      "output": "0x000000000000000000000000000000000000000000000008ed10a42d829541cd",
+      "type": "STATICCALL"
+    },
+    {
+      "from": "0x2e1dee213ba8d7af0934c49a23187babeaca8764",
+      "gas": "0x3a3f5",
+      "gasUsed": "0xc559",
+      "to": "0xc54e6249fa62bda7ecfa153ea8f102cbce63201e",
+      "input": "0x022c0d9f00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000017bddc74ff36350000000000000000000000002e1dee213ba8d7af0934c49a23187babeaca876400000000000000000000000000000000000000000000000000000000000000800000000000000000000000000000000000000000000000000000000000000000",
+      "calls": [
+        {
+          "from": "0xc54e6249fa62bda7ecfa153ea8f102cbce63201e",
+          "gas": "0x3713b",
+          "gasUsed": "0x750a",
+          "to": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+          "input": "0xa9059cbb0000000000000000000000002e1dee213ba8d7af0934c49a23187babeaca87640000000000000000000000000000000000000000000000000017bddc74ff3635",
+          "output": "0x0000000000000000000000000000000000000000000000000000000000000001",
+          "value": "0x0",
+          "type": "CALL"
+        },
+        {
+          "from": "0xc54e6249fa62bda7ecfa153ea8f102cbce63201e",
+          "gas": "0x2fbab",
+          "gasUsed": "0x26a",
+          "to": "0xb9ef87fa13fe519ca55f463c18882d49f6efd073",
+          "input": "0x70a08231000000000000000000000000c54e6249fa62bda7ecfa153ea8f102cbce63201e",
+          "output": "0x000000000000000000000000000000000000000000000008ed10a42d829541cd",
+          "type": "STATICCALL"
+        },
+        {
+          "from": "0xc54e6249fa62bda7ecfa153ea8f102cbce63201e",
+          "gas": "0x2f7b5",
+          "gasUsed": "0x216",
+          "to": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+          "input": "0x70a08231000000000000000000000000c54e6249fa62bda7ecfa153ea8f102cbce63201e",
+          "output": "0x00000000000000000000000000000000000000000000000021b7f4d7b90bafef",
+          "type": "STATICCALL"
+        }
+      ],
+      "value": "0x0",
+      "type": "CALL"
+    },
+    {
+      "from": "0x2e1dee213ba8d7af0934c49a23187babeaca8764",
+      "gas": "0x2e0b7",
+      "gasUsed": "0x624a",
+      "to": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+      "input": "0xa9059cbb0000000000000000000000005703b683c7f928b721ca95da988d73a3299d47570000000000000000000000000000000000000000000000000017bddc74ff3635",
+      "output": "0x0000000000000000000000000000000000000000000000000000000000000001",
+      "value": "0x0",
+      "type": "CALL"
+    },
+    {
+      "from": "0x2e1dee213ba8d7af0934c49a23187babeaca8764",
+      "gas": "0x275c6",
+      "gasUsed": "0x6676",
+      "to": "0x5703b683c7f928b721ca95da988d73a3299d4757",
+      "input": "0x2e1a7d4d0000000000000000000000000000000000000000000000000017bddc74ff3635",
+      "calls": [
+        {
+          "from": "0x5703b683c7f928b721ca95da988d73a3299d4757",
+          "gas": "0x245e4",
+          "gasUsed": "0x23eb",
+          "to": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+          "input": "0x2e1a7d4d0000000000000000000000000000000000000000000000000017bddc74ff3635",
+          "calls": [
+            {
+              "from": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+              "gas": "0x8fc",
+              "gasUsed": "0x37",
+              "to": "0x5703b683c7f928b721ca95da988d73a3299d4757",
+              "input": "0x",
+              "value": "0x17bddc74ff3635",
+              "type": "CALL"
+            }
+          ],
+          "value": "0x0",
+          "type": "CALL"
+        },
+        {
+          "from": "0x5703b683c7f928b721ca95da988d73a3299d4757",
+          "gas": "0x2083e",
+          "gasUsed": "0x4c",
+          "to": "0x2e1dee213ba8d7af0934c49a23187babeaca8764",
+          "input": "0x",
+          "value": "0x17bddc74ff3635",
+          "type": "CALL"
+        }
+      ],
+      "value": "0x0",
+      "type": "CALL"
+    },
+    {
+      "from": "0x2e1dee213ba8d7af0934c49a23187babeaca8764",
+      "gas": "0x1f6c7",
+      "gasUsed": "0x0",
+      "to": "0xe91ef43a42e830a8ddfc7d0e2919f7938af94629",
+      "input": "0x",
+      "value": "0x17bddc74ff3635",
+      "type": "CALL"
+    }
+  ],
+  "value": "0x0",
+  "type": "CALL"
+}

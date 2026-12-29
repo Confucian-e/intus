@@ -1,4 +1,4 @@
-use super::*;
+use super::{propagation::Link, *};
 use std::{collections::HashMap, io::IsTerminal};
 use unicode_width::UnicodeWidthChar;
 
@@ -34,6 +34,33 @@ pub(crate) fn group(raw: &str) -> String {
     }
     text
 }
+fn call_label(function: Option<&str>, selector: Option<&str>, verbose: bool) -> String {
+    match (function, selector) {
+        (Some(f), _) if !verbose => format!(".{}()", f.split('(').next().unwrap_or(f)),
+        (Some(f), _) | (None, Some(f)) => format!(".{f}"),
+        _ => String::new(),
+    }
+}
+
+impl Link {
+    fn label(&self) -> String {
+        match self {
+            Self::MatchingRevertData => "matching bytes".into(),
+            Self::WrappedRevertData {
+                signature,
+                command_index,
+                ..
+            } => {
+                let name = signature.split('(').next().unwrap_or(signature);
+                match command_index {
+                    Some(index) => format!("{name} command {index}"),
+                    None => name.into(),
+                }
+            }
+        }
+    }
+}
+
 struct Screen {
     color: bool,
     width: usize,
@@ -54,6 +81,25 @@ impl Screen {
             println!("\x1b[{style}m{line}\x1b[0m")
         } else {
             println!("{line}")
+        }
+    }
+    fn failure_path(&self, path: &[Hop]) {
+        self.section("Failure path");
+        for hop in path {
+            let target = hop
+                .contract
+                .clone()
+                .or_else(|| hop.to.as_deref().map(compact))
+                .unwrap_or_default();
+            let name = call_label(hop.function.as_deref(), hop.selector.as_deref(), false);
+            let label = match &hop.link {
+                Some(link) => link.label(),
+                None => "candidate".into(),
+            };
+            self.line(
+                if hop.link.is_none() { "1;31" } else { "" },
+                &format!("  {}  {}  {target}{name}  · {label}", hop.path, hop.op),
+            );
         }
     }
     fn section(&self, name: &str) {
@@ -124,10 +170,7 @@ impl Report {
                     prefix.push_str(if end { "└─ " } else { "├─ " });
                     branches.push(if end { "   " } else { "│  " });
                 }
-                let mark = self
-                    .diagnosis
-                    .as_ref()
-                    .is_some_and(|d| d.candidate_path == row.path);
+                let mark = matches!(row.failure_role, Some(FailureRole::Candidate));
                 let target = row
                     .token
                     .as_ref()
@@ -139,37 +182,36 @@ impl Report {
                             .map(compact)
                             .unwrap_or_else(|| row.op.clone())
                     });
-                let name = row
-                    .function
-                    .as_ref()
-                    .or(row.selector.as_ref())
-                    .map(|s| format!(".{s}"))
-                    .unwrap_or_default();
-                let name = if !self.verbose && row.function.is_some() {
-                    format!("{}()", name.split('(').next().unwrap_or(""))
-                } else {
-                    name
-                };
+                let name = call_label(
+                    row.function.as_deref(),
+                    row.selector.as_deref(),
+                    self.verbose,
+                );
                 let amount = match (&row.transfer_amount, &row.token) {
                     (Some(a), Some(t)) => format!("  {} {}", thousands(&a.formatted), t.symbol),
                     _ => String::new(),
                 };
-                let error = if mark {
-                    "  ✗ candidate"
-                } else if row.error.is_some() || row.revert_reason.is_some() {
-                    if matches!(self.status, Status::Success) {
-                        "  ✗ handled"
-                    } else {
-                        "  ✗"
-                    }
-                } else {
-                    ""
+                let error = match row.failure_role {
+                    Some(FailureRole::Candidate) => "  ✗ candidate",
+                    Some(FailureRole::Propagated) => "  ✗ propagated",
+                    Some(FailureRole::Handled) => "  ✗ handled",
+                    Some(FailureRole::Uncertain) => "  ✗ uncertain",
+                    None => "",
                 };
                 ui.line(
                     if mark { "1;31" } else { "" },
                     &format!("{prefix}{target}{name}{error}{amount}  {}", row.op),
                 );
                 let indent = branches.concat() + "   ";
+                if matches!(row.failure_role, Some(FailureRole::Propagated))
+                    && let Some(link @ Link::WrappedRevertData { .. }) = self
+                        .diagnosis
+                        .as_ref()
+                        .and_then(|d| d.path.get(branches.len()))
+                        .and_then(|hop| hop.link.as_ref())
+                {
+                    ui.line("2", &format!("{indent}↳ {}", link.label()));
+                }
                 if let Some(a) = &row.implementation {
                     ui.line("2", &format!("{indent}↳ implementation {}", compact(a)))
                 }
@@ -200,6 +242,7 @@ impl Report {
             ui.section("Failure");
             let row = &d.frame;
             let evidence = match d.evidence {
+                Evidence::WrappedRevertData => "wrapped revert bytes",
                 Evidence::TopLevel => "top-level failure",
                 Evidence::MatchingRevertData => "matching revert bytes",
                 Evidence::AmbiguousChildren => "multiple matching children",
@@ -237,7 +280,9 @@ impl Report {
                         }
                         _ => (&a.available, &a.required, &a.shortfall, "raw units"),
                     };
-                    if let Some(t) = &row.token {
+                    if let Some(id) = &a.token_id {
+                        ui.line("", &format!("  Token ID    {id}"));
+                    } else if let Some(t) = &row.token {
                         ui.line("", &format!("  Token       {}  {}", t.symbol, t.address));
                     }
                     ui.line(
@@ -266,6 +311,21 @@ impl Report {
                             )
                         }
                     }
+                } else if let Some(swap) = &d.swap_output {
+                    ui.line(
+                        "",
+                        &format!("  Minimum     {} raw units", group(&swap.minimum)),
+                    );
+                    ui.line(
+                        "",
+                        &format!("  Actual      {} raw units", group(&swap.actual)),
+                    );
+                    if let Some(shortfall) = &swap.shortfall {
+                        ui.line(
+                            "1;31",
+                            &format!("  Shortfall   {} raw units", group(shortfall)),
+                        );
+                    }
                 } else if let Some(reason) = &decoded.reason {
                     ui.line("", &format!("  {reason}"))
                 } else if !decoded.arguments.is_empty() {
@@ -286,9 +346,12 @@ impl Report {
                     ),
                 );
                 if let Some(data) = row.revert_data.as_deref().filter(|v| v.len() >= 10) {
-                    ui.line("", &format!("  Unknown revert selector  {}", &data[..10]));
+                    ui.line("", &format!("  Undecoded revert selector  {}", &data[..10]));
                     ui.line("2", &format!("  Data  {data}"));
                 }
+            }
+            if self.frames.is_none() && d.path.len() > 1 {
+                ui.failure_path(&d.path);
             }
             if let Some(loc) = &d.location {
                 ui.section("Source");
@@ -336,6 +399,17 @@ impl Report {
                     }
                 }
             }
+            ui.section("Next check");
+            if matches!(
+                d.evidence,
+                Evidence::AmbiguousChildren | Evidence::UnmatchedChildFailure
+            ) {
+                ui.line(
+                    "",
+                    "  Compare failed children in the full trace. The cause is uncertain.",
+                );
+            }
+            ui.line("", &format!("  {}", d.explanation.suggestion));
         }
         for w in &self.enrichment.warnings {
             eprintln!("warning {} {}", w.code, w.address.as_deref().unwrap_or(""))

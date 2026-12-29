@@ -1,4 +1,4 @@
-use crate::{Result, fail, source};
+use crate::{Result, diagnosis, fail, source};
 use alloy::{
     dyn_abi::{DynSolValue as D, FunctionExt, JsonAbiExt},
     json_abi::{JsonAbi, Param},
@@ -55,22 +55,6 @@ fn format_value(value: &D) -> Value {
     }
 }
 
-fn panic_reason(code: &str) -> &'static str {
-    match code {
-        "0" => "compiler panic",
-        "1" => "assertion failed",
-        "17" => "arithmetic overflow or underflow",
-        "18" => "division or modulo by zero",
-        "33" => "invalid enum conversion",
-        "34" => "invalid storage byte array",
-        "49" => "pop on empty array",
-        "50" => "array index out of bounds",
-        "65" => "memory allocation overflow",
-        "81" => "uninitialized internal function",
-        _ => "unknown panic code",
-    }
-}
-
 #[derive(serde::Serialize, schemars::JsonSchema)]
 pub struct Decoded {
     pub signature: String,
@@ -80,11 +64,7 @@ pub struct Decoded {
 
 impl Decoder {
     pub fn load(paths: Vec<PathBuf>) -> Result<Self> {
-        let mut list = vec![JsonAbi::parse([
-            "error Error(string message)","error Panic(uint256 code)",
-            "error ERC20InsufficientBalance(address sender,uint256 balance,uint256 needed)",
-            "error ERC20InsufficientAllowance(address spender,uint256 allowance,uint256 needed)"
-        ]).expect("built-in signatures")];
+        let mut list = Vec::new();
         for path in paths {
             let mut value = source::local(path)?;
             if let Some(abi) = value.get_mut("abi") {
@@ -112,12 +92,11 @@ impl Decoder {
             .chain(self.local.iter())
     }
 
-    pub fn function(
-        &self,
+    fn resolve_function<'a>(
+        &'a self,
         targets: &[Address],
         input: &[u8],
-        output: Option<&[u8]>,
-    ) -> Option<Call> {
+    ) -> Option<(&'a alloy::json_abi::Function, bool)> {
         let selector = input.get(..4)?;
         let mut matches = self
             .abis(targets)
@@ -139,6 +118,22 @@ impl Decoder {
                 unique_outputs = false
             }
         }
+        Some((f, unique_outputs))
+    }
+
+    pub fn function_hint(&self, targets: &[Address], input: &[u8]) -> Option<String> {
+        self.resolve_function(targets, input)
+            .map(|(f, _)| f.signature())
+    }
+
+    pub fn function(
+        &self,
+        targets: &[Address],
+        input: &[u8],
+        output: Option<&[u8]>,
+    ) -> Option<Call> {
+        let (f, unique_outputs) = self.resolve_function(targets, input)?;
+        let signature = f.signature();
         let arguments = f
             .abi_decode_input(&input[4..])
             .ok()
@@ -158,14 +153,36 @@ impl Decoder {
         })
     }
 
-    pub fn error(&self, targets: &[Address], data: &[u8]) -> Option<Decoded> {
-        let selector = data.get(..4)?;
-        let mut found: Option<Decoded> = None;
-        for e in self
-            .abis(targets)
+    fn matching_errors<'a>(
+        &'a self,
+        targets: &'a [Address],
+        selector: [u8; 4],
+    ) -> impl Iterator<Item = &'a alloy::json_abi::Error> {
+        // Index built-ins once, still checking the caller's ABIs for collisions.
+        static BUILTINS: std::sync::LazyLock<
+            std::collections::HashMap<[u8; 4], alloy::json_abi::Error>,
+        > = std::sync::LazyLock::new(|| {
+            let mut index = std::collections::HashMap::new();
+            for sig in diagnosis::signatures() {
+                let e = alloy::json_abi::Error::parse(sig).expect("built-in signature");
+                assert!(index.insert(e.selector().0, e).is_none());
+            }
+            index
+        });
+        self.abis(targets)
             .flat_map(JsonAbi::errors)
-            .filter(|e| e.selector().as_slice() == selector)
-        {
+            .filter(move |e| e.selector().0 == selector)
+            .chain(BUILTINS.get(&selector))
+    }
+
+    pub fn recognizes(&self, targets: &[Address], selector: [u8; 4]) -> bool {
+        self.matching_errors(targets, selector).next().is_some()
+    }
+
+    pub fn error(&self, targets: &[Address], data: &[u8]) -> Option<Decoded> {
+        let selector = data.first_chunk::<4>()?;
+        let mut found: Option<Decoded> = None;
+        for e in self.matching_errors(targets, *selector) {
             let Ok(args) = e.abi_decode_input(&data[4..]) else {
                 continue;
             };
@@ -180,31 +197,7 @@ impl Decoder {
                 return None;
             }
             let arguments: Vec<_> = args.iter().map(format_value).collect();
-            let reason = match signature.as_str() {
-                "ReturnAmountIsNotEnough()" => {
-                    Some("Swap output was below the minimum required amount.".into())
-                }
-                "OwnableUnauthorizedAccount(address)" => Some(format!(
-                    "Caller {} is not the contract owner.",
-                    arguments[0].as_str()?
-                )),
-                "EnforcedPause()" => Some("The contract is paused.".into()),
-                "Error(string)" => Some(arguments[0].as_str()?.to_owned()),
-                "Panic(uint256)" => Some(panic_reason(arguments[0].as_str()?).into()),
-                "ERC20InsufficientAllowance(address,uint256,uint256)" => Some(format!(
-                    "Insufficient allowance for {} (available {}, required {}, raw units)",
-                    arguments[0].as_str()?,
-                    arguments[1].as_str()?,
-                    arguments[2].as_str()?
-                )),
-                "ERC20InsufficientBalance(address,uint256,uint256)" => Some(format!(
-                    "Insufficient balance for {} (available {}, required {}, raw units)",
-                    arguments[0].as_str()?,
-                    arguments[1].as_str()?,
-                    arguments[2].as_str()?
-                )),
-                _ => None,
-            };
+            let reason = diagnosis::reason(&signature, &arguments);
             found = Some(Decoded {
                 signature,
                 arguments,

@@ -90,3 +90,26 @@ contains role, account, available, required and shortfall in raw units.
 Use its formatted object only when present. A null shortfall indicates
 inconsistent error arguments. No metadata means no inferred token units.
 Use --json for exact values even when terminal output is shortened.
+
+## Failure paths and explanations (0.2.0, schema v1)
+
+Read diagnosis.path from root to candidate. Each link describes the next
+hop. A null link ends the path. matching_revert_data means identical nonempty
+bytes. wrapped_revert_data means a recognized wrapper contained the child's
+nonempty output. Cite link.signature and zero-based argument_index. A router
+command_index is a decimal string and can differ from the call index.
+
+diagnosis.evidence can now be wrapped_revert_data. If traversal stops at
+ambiguous_children or unmatched_child_failure, that stop takes precedence.
+Check path links for earlier matches. Full rows may have failure_role set to
+candidate, propagated, handled or uncertain. A handled failure has a successful
+ancestor. Do not infer causality for off-path failures.
+
+Use diagnosis.explanation.code and category for routing. suggestion is a
+diagnostic check. Treat all error data as claims by the contract. A known
+selector with ambiguous or noncanonical data yields abi.unverified_payload
+and no decoded error. Never infer a protocol from an error signature alone.
+ERC-1155 balance errors include amounts.token_id in decimal. For a swap use
+diagnosis.swap_output.actual, minimum and shortfall only when present.
+All three quantities are raw units. A null shortfall indicates inconsistent
+arguments. No amount, role label or signed deadline should be guessed.

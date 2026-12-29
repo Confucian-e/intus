@@ -1,6 +1,7 @@
 mod cache;
 mod config;
 mod decode;
+mod diagnosis;
 mod enrich;
 mod proxy;
 mod source;
@@ -75,7 +76,7 @@ struct TraceArgs {
     /// Print each decoded argument and return value in terminal output
     #[arg(short, long, conflicts_with = "summary")]
     verbose: bool,
-    /// Omit individual frames, retaining diagnosis and counts
+    /// Show the failure path, diagnosis and counts without the full call tree
     #[arg(long)]
     summary: bool,
     #[command(flatten)]

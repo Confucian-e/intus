@@ -154,13 +154,63 @@ in the same block. Intus never substitutes latest state.
 
 - The root frame determines transaction status. A successful parent can handle
   a failed child. The failed count includes every failed frame, including the root.
-- Starting at a failed root, follow a child only when exactly one failed child
-  returns identical nonempty bytes. Stop at a leaf, a mismatch or ambiguity.
-  Contracts may fabricate or wrap errors. A candidate is a hypothesis.
-- Built-in decoders cover Error(string), Panic(uint256), ERC20InsufficientBalance
-  and ERC20InsufficientAllowance. Raw amounts are preserved alongside any formatted values.
 - Supply trusted ABI arrays or compiler artifacts with an abi field. Local ABIs apply
   across the tree. Function names are selector hints. Error arguments must
   round-trip to the original encoding. Unknown or ambiguous data stays raw.
 
 See [Agent integration](../AGENTS.md) for the machine interface and exit codes.
+
+### Reading a failure path
+
+Use `--summary` for the candidate, relevant path and next check. Add `--json`
+for the exact same diagnosis as the full report, with `frames` set to null.
+The path includes the root and the candidate. Each nonterminal hop has a
+`link` describing how its output matches the next failed child.
+
+| Link | What Intus matched |
+| --- | --- |
+| `matching_revert_data` | Nonempty return bytes match the child's entire output. |
+| `wrapped_revert_data` | A recognized wrapper embeds the child's entire nonempty output. |
+
+The [router error](https://github.com/Uniswap/universal-router/blob/main/contracts/interfaces/IUniversalRouter.sol)
+`ExecutionFailed(uint256,bytes)` uses argument 1. The first argument is a command
+index, independent of child position. For [WrappedError](https://github.com/Uniswap/v4-core/blob/main/src/libraries/CustomRevert.sol)
+`(address,bytes4,bytes,bytes)`, argument 2 must match. The target address and
+function selector must also match the child. The details field is ignored.
+All indices start at zero. Both wrappers must decode unambiguously and
+round-trip through their ABI. Intus never searches arbitrary byte substrings.
+
+Only a single matching failed child qualifies, counting direct and wrapped
+matches together. A complete path uses `top_level`, `matching_revert_data` or
+`wrapped_revert_data` (at least one wrapper). If several children qualify,
+`ambiguous_children` takes precedence. If failed children exist but none
+qualifies, the result is `unmatched_child_failure`. Earlier links remain
+available. Contracts may fabricate errors, so the candidate is tentative.
+
+Full reports mark failures with `failure_role`. The candidate's ancestors on
+the path are `propagated`. A successful ancestor means `handled`. Other failed
+calls are `uncertain` and may still be relevant. A successful root always
+has a null diagnosis.
+
+### Diagnostic rules
+
+`diagnosis.explanation` provides a code such as `erc20.insufficient_allowance`,
+a category and a suggested check. Read the actual arguments from
+`diagnosis.frame.decoded`. The [built-in rules](../src/diagnosis.rs) cover
+Solidity errors and panics, [ERC-6093](https://eips.ethereum.org/EIPS/eip-6093)
+token errors, common access and pause errors, permit failures, router
+deadlines and swap limits. These rules work offline. A signature match alone
+cannot identify a protocol or verify a contract's claims. Revert strings
+are untrusted text and never select a suggested action.
+
+- `amounts` reports ERC-20 balance or allowance and ERC-1155 balance errors.
+  ERC-1155 quantities are raw and include a separate `token_id`.
+- `ReturnAmountIsNotEnough(uint256,uint256)` provides `swap_output.actual`,
+  `minimum` and `shortfall` in raw units. The zero-argument version has no
+  amounts. A negative difference produces a null shortfall.
+- `abi.custom_error` means an ABI decoded the error without a dedicated rule.
+  `abi.unverified_payload` means a known selector could not be decoded
+  uniquely and canonically. Check the raw data even when the node supplies
+  a revert reason. `unknown.selector` indicates no matching ABI signature.
+- Consumers with exhaustive matches should handle the new
+  `wrapped_revert_data` evidence value and refresh `intus schema`.

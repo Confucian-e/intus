@@ -1,8 +1,11 @@
+mod propagation;
 use crate::{
     decode::{Argument, Decoded, Decoder},
+    diagnosis,
     enrich::Metadata,
 };
 use alloy::primitives::{Address, Bytes, TxHash, U256, hex};
+use propagation::Hop;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -51,7 +54,11 @@ struct Diagnosis {
     #[serde(skip_serializing_if = "Option::is_none")]
     amounts: Option<crate::token::Amounts>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    swap_output: Option<diagnosis::SwapOutput>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     location: Option<crate::sourcemap::Location>,
+    path: Vec<Hop>,
+    explanation: diagnosis::Explanation,
     candidate_path: String,
     evidence: Evidence,
     frame: Row,
@@ -61,12 +68,15 @@ struct Diagnosis {
 enum Evidence {
     TopLevel,
     MatchingRevertData,
+    WrappedRevertData,
     AmbiguousChildren,
     UnmatchedChildFailure,
 }
 
 #[derive(Serialize, JsonSchema)]
 struct Row {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failure_role: Option<FailureRole>,
     #[serde(skip_serializing_if = "Option::is_none")]
     transfer_amount: Option<crate::token::Transfer>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -94,17 +104,36 @@ struct Row {
     revert_data: Option<String>,
     decoded: Option<Decoded>,
 }
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum FailureRole {
+    Candidate,
+    Propagated,
+    Handled,
+    Uncertain,
+}
+
 impl Frame {
     pub(crate) fn failed(&self) -> bool {
         self.error.as_ref().is_some_and(|s| !s.is_empty()) || self.revert_reason.is_some()
     }
-    fn row(&self, path: String, decoder: &Decoder, compact: bool) -> Row {
-        let data = self.output.as_deref().filter(|_| self.failed());
-        let input = if self.op.starts_with("CREATE") {
-            &[][..]
+    fn call_input(&self) -> &[u8] {
+        if self.op.starts_with("CREATE") {
+            &[]
         } else {
-            &self.input[..]
-        };
+            &self.input
+        }
+    }
+
+    fn row(
+        &self,
+        path: String,
+        decoder: &Decoder,
+        compact: bool,
+        failure_role: Option<FailureRole>,
+    ) -> Row {
+        let data = self.output.as_deref().filter(|_| self.failed());
+        let input = self.call_input();
         let targets = self.abi_targets();
         let call = decoder.function(
             &targets,
@@ -119,6 +148,7 @@ impl Frame {
             .unwrap_or_default();
         let implementation = self.implementation();
         Row {
+            failure_role,
             transfer_amount: self
                 .token
                 .as_ref()
@@ -156,14 +186,31 @@ impl Frame {
         }
     }
 
-    fn visit(&self, path: String, decoder: &Decoder, report: &mut Report) {
+    fn visit(&self, path: String, decoder: &Decoder, report: &mut Report, handled: bool) {
         report.frame_count += 1;
         report.failed_count += usize::from(self.failed());
         if let Some(rows) = &mut report.frames {
-            rows.push(self.row(path.clone(), decoder, false))
+            let role = self.failed().then(|| match report.diagnosis.as_ref() {
+                _ if handled => FailureRole::Handled,
+                Some(d) if d.candidate_path == path => FailureRole::Candidate,
+                Some(d)
+                    if d.candidate_path
+                        .strip_prefix(&path)
+                        .is_some_and(|s| s.starts_with('.')) =>
+                {
+                    FailureRole::Propagated
+                }
+                _ => FailureRole::Uncertain,
+            });
+            rows.push(self.row(path.clone(), decoder, false, role))
         }
         for (i, child) in self.calls.iter().enumerate() {
-            child.visit(format!("{path}.{i}"), decoder, report)
+            child.visit(
+                format!("{path}.{i}"),
+                decoder,
+                report,
+                handled || !self.failed(),
+            )
         }
     }
 
@@ -173,27 +220,8 @@ impl Frame {
         mut mapper: Option<crate::sourcemap::Mapper>,
         meta: &mut Metadata,
     ) -> Diagnosis {
-        let mut current = self;
-        let mut path = "0".to_string();
-        let evidence = loop {
-            let mut matches = current.calls.iter().enumerate().filter(|(_, child)| {
-                child.failed()
-                    && current.output.as_ref().is_some_and(|b| !b.is_empty())
-                    && child.output == current.output
-            });
-            match (matches.next(), matches.next()) {
-                (Some((index, child)), None) => {
-                    path.push_str(&format!(".{index}"));
-                    current = child;
-                }
-                (Some(_), Some(_)) => break Evidence::AmbiguousChildren,
-                _ if current.calls.iter().any(Frame::failed) => {
-                    break Evidence::UnmatchedChildFailure;
-                }
-                _ if path == "0" => break Evidence::TopLevel,
-                _ => break Evidence::MatchingRevertData,
-            }
-        };
+        let (current, hops, evidence) = self.failure_path(decoder);
+        let path = hops.last().expect("root hop").path.clone();
         let location = mapper
             .as_mut()
             .and_then(|m| match m.locate(self, current, &path, meta) {
@@ -203,11 +231,23 @@ impl Frame {
                     None
                 }
             });
-        let frame = current.row(path.clone(), decoder, true);
+        let frame = current.row(path.clone(), decoder, true, Some(FailureRole::Candidate));
+        let explanation = match &frame.decoded {
+            Some(decoded) => diagnosis::explain(decoded),
+            None => {
+                let selector = current.output.as_deref().and_then(|b| b.first_chunk::<4>());
+                let known =
+                    selector.is_some_and(|s| decoder.recognizes(&current.abi_targets(), *s));
+                diagnosis::undecoded(frame.error.as_deref(), selector.is_some(), known)
+            }
+        };
         Diagnosis {
+            swap_output: diagnosis::swap_output(frame.decoded.as_ref()),
             amounts: crate::token::amounts(frame.decoded.as_ref(), frame.token.as_ref()),
             location,
-            candidate_path: path.clone(),
+            explanation,
+            path: hops,
+            candidate_path: path,
             evidence,
             frame,
         }
@@ -248,7 +288,7 @@ pub fn analyze(
         diagnosis,
         frames: (!summary).then(Vec::new),
     };
-    frame.visit("0".into(), decoder, &mut report);
+    frame.visit("0".into(), decoder, &mut report, false);
     report
 }
 

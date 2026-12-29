@@ -1,0 +1,11 @@
+{
+  "from": "0xff4bed42b920f2df9cf576c9bfff8449b8f9a642",
+  "gas": "0x1ce44",
+  "gasUsed": "0x734e",
+  "to": "0x8707f238936c12c309bfc2b9959c35828acfc512",
+  "input": "0x21ec52b40000000000000000000000008be3460a480c80728a8c4d7a5d5303c85ba7b3b900000000000000000000000000000000000000000000001636c11f7ee31bf000",
+  "output": "0x2c5211c6",
+  "error": "execution reverted",
+  "value": "0x0",
+  "type": "CALL"
+}

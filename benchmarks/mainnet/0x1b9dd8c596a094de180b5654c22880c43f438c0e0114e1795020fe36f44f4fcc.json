@@ -1,0 +1,56 @@
+{
+  "from": "0x915e9b5d7c5330ab57c056db1262c65b95a6e37a",
+  "gas": "0xea60",
+  "gasUsed": "0xea60",
+  "to": "0x5a98fcbea516cf06857215779fd812ca3bef1b32",
+  "input": "0x095ea7b3000000000000000000000000b24cbc6a6091fe56ce3ad202ed59061b6e27a67f00000000000000000000000000000000000000000000000129ea2e1318f3c0fa",
+  "error": "out of gas",
+  "calls": [
+    {
+      "from": "0x5a98fcbea516cf06857215779fd812ca3bef1b32",
+      "gas": "0x6d3f",
+      "gasUsed": "0x5583",
+      "to": "0xf73a1260d222f447210581ddf212d915c09a3249",
+      "input": "0xda682aeb000000000000000000000000915e9b5d7c5330ab57c056db1262c65b95a6e37a000000000000000000000000b24cbc6a6091fe56ce3ad202ed59061b6e27a67f00000000000000000000000000000000000000000000000129ea2e1318f3c0fa",
+      "output": "0x0000000000000000000000000000000000000000000000000000000000000001",
+      "calls": [
+        {
+          "from": "0xf73a1260d222f447210581ddf212d915c09a3249",
+          "gas": "0x4eeb",
+          "gasUsed": "0x2047",
+          "to": "0xb8ffc3cd6e7cf5a098a1c92f48009765b24088dc",
+          "input": "0xbe00bbd8f1f3eb40f5bc1ad1344716ced8b8a0431d840b5783aea1fd01786bc26f35ac0fcd567bdf93dd0f6acc3bc7f2155f83244d56a65abbfbefb763e015420102c67b",
+          "output": "0x000000000000000000000000de3a93028f2283cc28756b3674bd657eafb992f4",
+          "calls": [
+            {
+              "from": "0xb8ffc3cd6e7cf5a098a1c92f48009765b24088dc",
+              "gas": "0x1335",
+              "gasUsed": "0xb04",
+              "to": "0x2b33cf282f867a7ff693a66e11b0fcc5552e4425",
+              "input": "0xbe00bbd8f1f3eb40f5bc1ad1344716ced8b8a0431d840b5783aea1fd01786bc26f35ac0fcd567bdf93dd0f6acc3bc7f2155f83244d56a65abbfbefb763e015420102c67b",
+              "output": "0x000000000000000000000000de3a93028f2283cc28756b3674bd657eafb992f4",
+              "value": "0x0",
+              "type": "DELEGATECALL"
+            }
+          ],
+          "value": "0x0",
+          "type": "CALL"
+        },
+        {
+          "from": "0xf73a1260d222f447210581ddf212d915c09a3249",
+          "gas": "0x231b",
+          "gasUsed": "0xbb7",
+          "to": "0xde3a93028f2283cc28756b3674bd657eafb992f4",
+          "input": "0xda682aeb000000000000000000000000915e9b5d7c5330ab57c056db1262c65b95a6e37a000000000000000000000000b24cbc6a6091fe56ce3ad202ed59061b6e27a67f00000000000000000000000000000000000000000000000129ea2e1318f3c0fa",
+          "output": "0x0000000000000000000000000000000000000000000000000000000000000001",
+          "value": "0x0",
+          "type": "DELEGATECALL"
+        }
+      ],
+      "value": "0x0",
+      "type": "CALL"
+    }
+  ],
+  "value": "0x0",
+  "type": "CALL"
+}

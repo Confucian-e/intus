@@ -1,0 +1,51 @@
+{
+  "from": "0x9c7b960eac381437480bc7727cde2fd2a8a7923e",
+  "gas": "0x130b0",
+  "gasUsed": "0x12de2",
+  "to": "0x66a3c2fa3e467aa586e90912f977e648589cabaf",
+  "input": "0x095ea7b3000000000000000000000000663dc15d3c1ac63ff12e45ab68fea3f0a883c251ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+  "error": "execution reverted",
+  "calls": [
+    {
+      "from": "0x66a3c2fa3e467aa586e90912f977e648589cabaf",
+      "gas": "0xbb0d",
+      "gasUsed": "0xbb0d",
+      "to": "0xacab87908be10d1256a774ffa01c95b463095782",
+      "input": "0x095ea7b3000000000000000000000000663dc15d3c1ac63ff12e45ab68fea3f0a883c251ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "error": "out of gas",
+      "calls": [
+        {
+          "from": "0x66a3c2fa3e467aa586e90912f977e648589cabaf",
+          "gas": "0x87c0",
+          "gasUsed": "0xb9c",
+          "to": "0xbf655499876806f22e780a9d29cb60ec97ded196",
+          "input": "0x730bc4190000000000000000000000009c7b960eac381437480bc7727cde2fd2a8a7923e",
+          "output": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "type": "STATICCALL"
+        },
+        {
+          "from": "0x66a3c2fa3e467aa586e90912f977e648589cabaf",
+          "gas": "0x64e8",
+          "gasUsed": "0xbb1",
+          "to": "0xbf655499876806f22e780a9d29cb60ec97ded196",
+          "input": "0xf6c4b01f000000000000000000000000663dc15d3c1ac63ff12e45ab68fea3f0a883c251",
+          "output": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "type": "STATICCALL"
+        },
+        {
+          "from": "0x66a3c2fa3e467aa586e90912f977e648589cabaf",
+          "gas": "0x232b",
+          "gasUsed": "0x3cc",
+          "to": "0xbf655499876806f22e780a9d29cb60ec97ded196",
+          "input": "0x730bc4190000000000000000000000009c7b960eac381437480bc7727cde2fd2a8a7923e",
+          "output": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "type": "STATICCALL"
+        }
+      ],
+      "value": "0x0",
+      "type": "DELEGATECALL"
+    }
+  ],
+  "value": "0x0",
+  "type": "CALL"
+}

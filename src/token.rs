@@ -17,6 +17,8 @@ pub struct Token {
 
 #[derive(Serialize, JsonSchema)]
 pub struct Amounts {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token_id: Option<String>,
     pub role: String,
     pub account: String,
     pub available: String,
@@ -68,27 +70,37 @@ pub fn format_amount(raw: &str, decimals: u8) -> String {
     }
 }
 
+pub fn shortfall(available: &str, required: &str) -> Option<String> {
+    required
+        .parse::<U256>()
+        .ok()?
+        .checked_sub(available.parse().ok()?)
+        .map(|v| v.to_string())
+}
+
 pub fn amounts(error: Option<&Decoded>, token: Option<&Token>) -> Option<Amounts> {
     let error = error?;
-    let role = match error.signature.as_str() {
-        "ERC20InsufficientBalance(address,uint256,uint256)" => "sender",
-        "ERC20InsufficientAllowance(address,uint256,uint256)" => "spender",
+    let (role, token_id) = match error.signature.as_str() {
+        "ERC20InsufficientBalance(address,uint256,uint256)" => ("sender", None),
+        "ERC20InsufficientAllowance(address,uint256,uint256)" => ("spender", None),
+        "ERC1155InsufficientBalance(address,uint256,uint256,uint256)" => {
+            ("sender", Some(error.arguments[3].as_str()?.to_owned()))
+        }
         _ => return None,
     };
     let account = error.arguments[0].as_str()?.to_owned();
     let available = error.arguments[1].as_str()?.to_owned();
     let required = error.arguments[2].as_str()?.to_owned();
-    let shortfall = required
-        .parse::<U256>()
-        .ok()?
-        .checked_sub(available.parse().ok()?)
-        .map(|v| v.to_string());
-    let formatted = token.map(|t| DisplayAmounts {
-        available: format_amount(&available, t.decimals),
-        required: format_amount(&required, t.decimals),
-        shortfall: shortfall.as_ref().map(|s| format_amount(s, t.decimals)),
-    });
+    let shortfall = shortfall(&available, &required);
+    let formatted = token
+        .filter(|_| token_id.is_none())
+        .map(|t| DisplayAmounts {
+            available: format_amount(&available, t.decimals),
+            required: format_amount(&required, t.decimals),
+            shortfall: shortfall.as_ref().map(|s| format_amount(s, t.decimals)),
+        });
     Some(Amounts {
+        token_id,
         role: role.into(),
         account,
         available,
